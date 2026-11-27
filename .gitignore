@@ -1,0 +1,20 @@
+# Build outputs
+bin/
+obj/
+dist/
+*.exe
+*.pdb
+*.user
+*.suo
+
+# Runtime user configs & local profiles
+settings.json
+profiles/
+
+# IDE & OS files
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
