@@ -20,78 +20,17 @@ namespace KeyFlow.Models
         }
     }
 
-    [DataContract]
-    public sealed class MouseClickerConfig
+    public static class MouseMoveMode
     {
-        [DataMember(Order = 1)]
-        public string Button { get; set; }
+        public const string Current = "Current";
+        public const string Absolute = "Absolute";
+        public const string Relative = "Relative";
 
-        [DataMember(Order = 2)]
-        public bool DoubleClick { get; set; }
-
-        [DataMember(Order = 3)]
-        public int IntervalMs { get; set; }
-
-        [DataMember(Order = 4)]
-        public int HoldMs { get; set; }
-
-        [DataMember(Order = 5)]
-        public int JitterMs { get; set; }
-
-        [DataMember(Order = 6)]
-        public int MaxClicks { get; set; }
-
-        [DataMember(Order = 7)]
-        public bool UseFixedPosition { get; set; }
-
-        [DataMember(Order = 8)]
-        public int FixedX { get; set; }
-
-        [DataMember(Order = 9)]
-        public int FixedY { get; set; }
-
-        [DataMember(Order = 10)]
-        public bool EnableStopTimer { get; set; }
-
-        [DataMember(Order = 11)]
-        public double StopTimerMinutes { get; set; }
-
-        [DataMember(Order = 12)]
-        public bool SleepOnTimerEnd { get; set; }
-
-        public MouseClickerConfig()
+        public static string GetDisplayName(string mode)
         {
-            Button = MouseButtonKind.Left;
-            DoubleClick = false;
-            IntervalMs = 100;
-            HoldMs = 25;
-            JitterMs = 0;
-            MaxClicks = 0;
-            UseFixedPosition = false;
-            FixedX = 0;
-            FixedY = 0;
-            EnableStopTimer = false;
-            StopTimerMinutes = 30.0;
-            SleepOnTimerEnd = false;
-        }
-
-        public MouseClickerConfig Clone()
-        {
-            return new MouseClickerConfig
-            {
-                Button = string.IsNullOrEmpty(Button) ? MouseButtonKind.Left : Button,
-                DoubleClick = DoubleClick,
-                IntervalMs = IntervalMs,
-                HoldMs = HoldMs,
-                JitterMs = JitterMs,
-                MaxClicks = MaxClicks,
-                UseFixedPosition = UseFixedPosition,
-                FixedX = FixedX,
-                FixedY = FixedY,
-                EnableStopTimer = EnableStopTimer,
-                StopTimerMinutes = StopTimerMinutes,
-                SleepOnTimerEnd = SleepOnTimerEnd
-            };
+            if (mode == Absolute) return "固定坐标";
+            if (mode == Relative) return "相对移动";
+            return "当前位置";
         }
     }
 }

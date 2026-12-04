@@ -16,9 +16,8 @@ namespace KeyFlow.UI
         private readonly MacroRecorder _recorder = new MacroRecorder();
         private readonly MacroPlayer _player = new MacroPlayer();
         private readonly System.Windows.Forms.Timer _uiTimer;
-
-        private TabControl _mainTabs;
-        private MouseClickerPanel _mousePanel;
+        private readonly System.Windows.Forms.Timer _pickTimer;
+        private int _pickCountdown;
 
         // Profile & Hotkey bar
         private ComboBox _profileCombo;
@@ -36,17 +35,35 @@ namespace KeyFlow.UI
         private NumericUpDown _holdMsNumeric;
         private NumericUpDown _delayMsNumeric;
 
-        // Workflow list & recorder controls
+        // Unified mouse action builder bar
+        private ComboBox _mouseBtnCombo;
+        private ComboBox _mouseClickTypeCombo;
+        private ComboBox _mousePosModeCombo;
+        private Label _mouseXLabel;
+        private NumericUpDown _mouseXNumeric;
+        private Label _mouseYLabel;
+        private NumericUpDown _mouseYNumeric;
+        private NumericUpDown _mouseMoveDurNumeric;
+        private Button _pickPosBtn;
+
+        // Workflow list & unified keyboard+mouse recorder controls
         private ListView _stepList;
+        private Label _liveCursorLabel;
         private Button _recordBtn;
+        private CheckBox _recKeyboardCheck;
+        private CheckBox _recMouseClickCheck;
+        private CheckBox _recMouseMoveCheck;
+        private ComboBox _recMoveModeCombo;
         private CheckBox _keepDelayCheck;
         private CheckBox _appendRecordCheck;
+        private NumericUpDown _recMinPxNumeric;
         private Label _recordStatusLabel;
 
-        // Playback & timer/sleep panel
+        // Playback, jitter & timer/sleep panel
         private NumericUpDown _loopIntervalNumeric;
         private Label _loopIntervalHintLabel;
         private Label _flowDurationLabel;
+        private NumericUpDown _jitterNumeric;
         private NumericUpDown _repeatCountNumeric;
         private ComboBox _inputModeCombo;
         private CheckBox _runImmediateCheck;
@@ -68,12 +85,12 @@ namespace KeyFlow.UI
             _config = config ?? AppConfig.CreateDefault();
             _activeProfile = ResolveActiveProfile();
 
-            Text = "KeyFlow - Windows 开源可视化按键、宏流程与鼠标连点工具";
+            Text = "KeyFlow v1.1 - Windows 开源可视化键鼠宏、连点器与流程工具";
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             Font = new Font("Microsoft YaHei UI", 9.0f);
-            ClientSize = new Size(1060, 796);
+            ClientSize = new Size(1060, 816);
             BackColor = Color.FromArgb(248, 250, 252);
             try
             {
@@ -92,6 +109,9 @@ namespace KeyFlow.UI
             _uiTimer = new System.Windows.Forms.Timer { Interval = 100 };
             _uiTimer.Tick += delegate { RefreshLiveStatus(); };
             _uiTimer.Start();
+
+            _pickTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+            _pickTimer.Tick += delegate { OnPickCoordinateTick(); };
         }
 
         private MacroProfile ResolveActiveProfile()
@@ -128,7 +148,6 @@ namespace KeyFlow.UI
                 BorderStyle = BorderStyle.FixedSingle
             };
 
-            // Row 1 inside topPanel: Profile management
             topPanel.Controls.Add(new Label { Text = "当前方案：", Location = new Point(10, 11), AutoSize = true, Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold) });
             _profileCombo = new ComboBox
             {
@@ -181,7 +200,6 @@ namespace KeyFlow.UI
             };
             topPanel.Controls.Add(_adminBadgeLabel);
 
-            // Row 2 inside topPanel: Customizable global hotkeys
             topPanel.Controls.Add(new Label { Text = "全局热键（点击框后直接按键修改）：", Location = new Point(10, 45), AutoSize = true, ForeColor = Color.FromArgb(71, 85, 105) });
 
             topPanel.Controls.Add(new Label { Text = "开始/暂停：", Location = new Point(242, 45), AutoSize = true });
@@ -206,156 +224,203 @@ namespace KeyFlow.UI
 
             Controls.Add(topPanel);
 
-            // ========== Main Tabs: Keyboard Macro Workflow + Mouse Auto-Clicker ==========
-            _mainTabs = new TabControl
+            // ========== 2. Unified Visual Keyboard + Mouse Action Builder ==========
+            var builderGroup = new GroupBox
             {
-                Location = new Point(12, 92),
-                Size = new Size(1036, 694),
-                Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold)
-            };
-
-            var kbTab = new TabPage("⌨ 键盘宏与流程编排")
-            {
-                BackColor = Color.FromArgb(248, 250, 252),
-                Font = new Font("Microsoft YaHei UI", 9.0f)
-            };
-
-            var mouseTab = new TabPage("🖱 鼠标连点器")
-            {
-                BackColor = Color.FromArgb(248, 250, 252),
-                Font = new Font("Microsoft YaHei UI", 9.0f)
-            };
-
-            _mousePanel = new MouseClickerPanel(_config.MouseClicker);
-            _mousePanel.Dock = DockStyle.Fill;
-            _mousePanel.ConfigChanged += delegate { SaveConfigSilently(); };
-            mouseTab.Controls.Add(_mousePanel);
-
-            _mainTabs.TabPages.Add(kbTab);
-            _mainTabs.TabPages.Add(mouseTab);
-            Controls.Add(_mainTabs);
-
-            // ========== 2. Virtual Keyboard Panel (inside kbTab) ==========
-            var kbGroup = new GroupBox
-            {
-                Text = "可视化虚拟键盘（鼠标点击选择目标按键，支持多键组合如 Ctrl + C）",
-                Location = new Point(6, 6),
-                Size = new Size(1016, 326),
+                Text = "可视化虚拟键盘 && 鼠标连点/移动构建区（鼠标点选按键、多键组合、鼠标点击/相对移动距离/固定坐标/滚轮）",
+                Location = new Point(12, 94),
+                Size = new Size(1036, 362),
                 BackColor = Color.White
             };
 
             _keyboard = new VirtualKeyboardControl
             {
                 Location = new Point(10, 20),
-                Size = new Size(996, 256)
+                Size = new Size(1016, 252)
             };
             _keyboard.SelectionChanged += delegate { UpdateSelectedKeysPreview(); };
-            kbGroup.Controls.Add(_keyboard);
+            builderGroup.Controls.Add(_keyboard);
 
-            // Quick-add bar below virtual keyboard
-            int qbY = 286;
+            // Row A: Keyboard & Delay quick-add bar
+            int kbRowY = 280;
             _multiSelectCheck = new CheckBox
             {
                 Text = "多选组合键",
-                Location = new Point(10, qbY + 4),
+                Location = new Point(12, kbRowY + 4),
                 AutoSize = true,
                 Checked = true
             };
-            _multiSelectCheck.CheckedChanged += delegate
-            {
-                _keyboard.MultiSelectMode = _multiSelectCheck.Checked;
-            };
-            kbGroup.Controls.Add(_multiSelectCheck);
+            _multiSelectCheck.CheckedChanged += delegate { _keyboard.MultiSelectMode = _multiSelectCheck.Checked; };
+            builderGroup.Controls.Add(_multiSelectCheck);
 
             _selectedKeysLabel = new Label
             {
                 Text = "已选：3",
-                Location = new Point(104, qbY + 4),
-                Size = new Size(195, 22),
+                Location = new Point(108, kbRowY + 4),
+                Size = new Size(206, 22),
                 Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(37, 99, 235),
                 AutoEllipsis = true
             };
-            kbGroup.Controls.Add(_selectedKeysLabel);
+            builderGroup.Controls.Add(_selectedKeysLabel);
 
-            var clearSelBtn = MakeSmallBtn("清空", 304, qbY, 46);
+            var clearSelBtn = MakeSmallBtn("清空", 318, kbRowY, 48);
             clearSelBtn.Click += delegate { _keyboard.ClearSelection(); };
-            kbGroup.Controls.Add(clearSelBtn);
+            builderGroup.Controls.Add(clearSelBtn);
 
-            kbGroup.Controls.Add(new Label { Text = "按下(ms):", Location = new Point(358, qbY + 4), AutoSize = true });
-            _holdMsNumeric = new NumericUpDown { Location = new Point(422, qbY + 1), Width = 62, Minimum = 10, Maximum = 10000, Increment = 10, Value = 60 };
-            kbGroup.Controls.Add(_holdMsNumeric);
+            builderGroup.Controls.Add(new Label { Text = "按下(ms):", Location = new Point(374, kbRowY + 4), AutoSize = true });
+            _holdMsNumeric = new NumericUpDown { Location = new Point(438, kbRowY + 1), Width = 62, Minimum = 5, Maximum = 10000, Increment = 10, Value = 60 };
+            builderGroup.Controls.Add(_holdMsNumeric);
 
-            var addKeyBtn = MakeAccentBtn("+ 添加按键", 490, qbY, 92, 26, Color.FromArgb(37, 99, 235));
+            var addKeyBtn = MakeAccentBtn("+ 添加按键", 506, kbRowY, 92, 26, Color.FromArgb(37, 99, 235));
             addKeyBtn.Click += delegate { AddSelectedKeysToSteps(MacroStepKind.KeyPress); };
-            kbGroup.Controls.Add(addKeyBtn);
+            builderGroup.Controls.Add(addKeyBtn);
 
-            var replaceKeyBtn = MakeSmallBtn("替换选中行", 588, qbY, 82);
+            var replaceKeyBtn = MakeSmallBtn("替换选中行", 604, kbRowY, 82);
             replaceKeyBtn.Click += delegate { ReplaceSelectedStepKeys(); };
-            kbGroup.Controls.Add(replaceKeyBtn);
+            builderGroup.Controls.Add(replaceKeyBtn);
 
-            var addDownBtn = MakeSmallBtn("按住", 674, qbY, 44);
+            var addDownBtn = MakeSmallBtn("按住", 690, kbRowY, 44);
             addDownBtn.Click += delegate { AddSelectedKeysToSteps(MacroStepKind.KeyDown); };
-            var addUpBtn = MakeSmallBtn("松开", 722, qbY, 44);
+            var addUpBtn = MakeSmallBtn("松开", 738, kbRowY, 44);
             addUpBtn.Click += delegate { AddSelectedKeysToSteps(MacroStepKind.KeyUp); };
-            kbGroup.Controls.Add(addDownBtn);
-            kbGroup.Controls.Add(addUpBtn);
+            builderGroup.Controls.Add(addDownBtn);
+            builderGroup.Controls.Add(addUpBtn);
 
-            kbGroup.Controls.Add(new Label { Text = "延时(ms):", Location = new Point(776, qbY + 4), AutoSize = true });
-            _delayMsNumeric = new NumericUpDown { Location = new Point(840, qbY + 1), Width = 68, Minimum = 1, Maximum = 3600000, Increment = 10, Value = 30 };
-            kbGroup.Controls.Add(_delayMsNumeric);
+            builderGroup.Controls.Add(new Label { Text = "延时(ms):", Location = new Point(792, kbRowY + 4), AutoSize = true });
+            _delayMsNumeric = new NumericUpDown { Location = new Point(856, kbRowY + 1), Width = 68, Minimum = 1, Maximum = 3600000, Increment = 10, Value = 30 };
+            builderGroup.Controls.Add(_delayMsNumeric);
 
-            var addDelayBtn = MakeAccentBtn("+ 添加延时", 914, qbY, 92, 26, Color.FromArgb(14, 116, 144));
+            var addDelayBtn = MakeAccentBtn("+ 添加延时", 930, kbRowY, 94, 26, Color.FromArgb(14, 116, 144));
             addDelayBtn.Click += delegate { AddDelayStep(); };
-            kbGroup.Controls.Add(addDelayBtn);
+            builderGroup.Controls.Add(addDelayBtn);
 
-            kbTab.Controls.Add(kbGroup);
+            // Row B: Unified Mouse click / relative move / absolute move / wheel strip
+            var mouseBar = new Panel
+            {
+                Location = new Point(10, 314),
+                Size = new Size(1016, 38),
+                BackColor = Color.FromArgb(245, 243, 255),
+                BorderStyle = BorderStyle.FixedSingle
+            };
 
-            // ========== 3. Bottom Left: Workflow Steps + Recorder (inside kbTab) ==========
+            int my = 6;
+            mouseBar.Controls.Add(new Label
+            {
+                Text = "鼠标：",
+                Location = new Point(6, my + 4),
+                AutoSize = true,
+                Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(79, 70, 229)
+            });
+
+            _mouseBtnCombo = new ComboBox { Location = new Point(50, my), Width = 70, DropDownStyle = ComboBoxStyle.DropDownList };
+            _mouseBtnCombo.Items.Add("左键");
+            _mouseBtnCombo.Items.Add("右键");
+            _mouseBtnCombo.Items.Add("中键");
+            _mouseBtnCombo.Items.Add("侧键1");
+            _mouseBtnCombo.Items.Add("侧键2");
+            _mouseBtnCombo.SelectedIndex = 0;
+            mouseBar.Controls.Add(_mouseBtnCombo);
+
+            _mouseClickTypeCombo = new ComboBox { Location = new Point(124, my), Width = 58, DropDownStyle = ComboBoxStyle.DropDownList };
+            _mouseClickTypeCombo.Items.Add("单击");
+            _mouseClickTypeCombo.Items.Add("双击");
+            _mouseClickTypeCombo.SelectedIndex = 0;
+            mouseBar.Controls.Add(_mouseClickTypeCombo);
+
+            _mousePosModeCombo = new ComboBox { Location = new Point(186, my), Width = 84, DropDownStyle = ComboBoxStyle.DropDownList };
+            _mousePosModeCombo.Items.Add("当前位置");
+            _mousePosModeCombo.Items.Add("固定坐标");
+            _mousePosModeCombo.Items.Add("相对移动");
+            _mousePosModeCombo.SelectedIndex = 0;
+            _mousePosModeCombo.SelectedIndexChanged += delegate { SyncMouseBuilderMode(); };
+            mouseBar.Controls.Add(_mousePosModeCombo);
+
+            _mouseXLabel = new Label { Text = "X:", Location = new Point(275, my + 4), Width = 24, TextAlign = ContentAlignment.MiddleRight };
+            mouseBar.Controls.Add(_mouseXLabel);
+            _mouseXNumeric = new NumericUpDown { Location = new Point(300, my + 1), Width = 58, Minimum = -20000, Maximum = 20000, Value = 0, Enabled = false };
+            mouseBar.Controls.Add(_mouseXNumeric);
+
+            _mouseYLabel = new Label { Text = "Y:", Location = new Point(360, my + 4), Width = 24, TextAlign = ContentAlignment.MiddleRight };
+            mouseBar.Controls.Add(_mouseYLabel);
+            _mouseYNumeric = new NumericUpDown { Location = new Point(385, my + 1), Width = 58, Minimum = -20000, Maximum = 20000, Value = 0, Enabled = false };
+            mouseBar.Controls.Add(_mouseYNumeric);
+
+            mouseBar.Controls.Add(new Label { Text = "移时:", Location = new Point(447, my + 4), AutoSize = true });
+            _mouseMoveDurNumeric = new NumericUpDown { Location = new Point(482, my + 1), Width = 52, Minimum = 0, Maximum = 10000, Increment = 10, Value = 0, Enabled = false };
+            mouseBar.Controls.Add(_mouseMoveDurNumeric);
+
+            _pickPosBtn = MakeSmallBtn("◎ 拾取", 538, my, 64);
+            _pickPosBtn.Click += delegate { StartCoordinatePick(); };
+            mouseBar.Controls.Add(_pickPosBtn);
+
+            var addMouseClickBtn = MakeAccentBtn("+ 鼠标点击", 606, my, 84, 25, Color.FromArgb(79, 70, 229));
+            addMouseClickBtn.Click += delegate { AddMouseClickFromBuilder(); };
+            mouseBar.Controls.Add(addMouseClickBtn);
+
+            var addMouseMoveBtn = MakeAccentBtn("+ 鼠标移动", 694, my, 84, 25, Color.FromArgb(13, 148, 136));
+            addMouseMoveBtn.Click += delegate { AddMouseMoveFromBuilder(); };
+            mouseBar.Controls.Add(addMouseMoveBtn);
+
+            var addMouseDownBtn = MakeSmallBtn("按住", 782, my, 46);
+            addMouseDownBtn.Click += delegate { AddMouseStateFromBuilder(true); };
+            var addMouseUpBtn = MakeSmallBtn("松开", 832, my, 46);
+            addMouseUpBtn.Click += delegate { AddMouseStateFromBuilder(false); };
+            mouseBar.Controls.Add(addMouseDownBtn);
+            mouseBar.Controls.Add(addMouseUpBtn);
+
+            var wheelUpBtn = MakeSmallBtn("滚轮↑", 884, my, 58);
+            wheelUpBtn.Click += delegate { InsertOrAppendStep(MacroStep.CreateMouseWheel(120, "向上滚动")); };
+            var wheelDownBtn = MakeSmallBtn("滚轮↓", 946, my, 58);
+            wheelDownBtn.Click += delegate { InsertOrAppendStep(MacroStep.CreateMouseWheel(-120, "向下滚动")); };
+            mouseBar.Controls.Add(wheelUpBtn);
+            mouseBar.Controls.Add(wheelDownBtn);
+
+            builderGroup.Controls.Add(mouseBar);
+            Controls.Add(builderGroup);
+
+            // ========== 3. Bottom Left: Unified Workflow List + Keyboard/Mouse Recorder ==========
             var flowGroup = new GroupBox
             {
-                Text = "按键流程编排（按顺序执行，双击步骤可编辑时长/类型）",
-                Location = new Point(6, 338),
-                Size = new Size(624, 316),
+                Text = "统一键鼠宏流程（按顺序执行，支持键盘 + 鼠标连点 + 移动距离混合编排，双击可编辑）",
+                Location = new Point(12, 464),
+                Size = new Size(640, 342),
                 BackColor = Color.White
             };
 
             _stepList = new ListView
             {
-                Location = new Point(12, 24),
-                Size = new Size(600, 208),
+                Location = new Point(12, 22),
+                Size = new Size(616, 204),
                 View = View.Details,
                 FullRowSelect = true,
                 GridLines = true,
                 MultiSelect = false,
                 HideSelection = false
             };
-            _stepList.Columns.Add("#", 38);
-            _stepList.Columns.Add("类型", 66);
-            _stepList.Columns.Add("动作内容", 220);
-            _stepList.Columns.Add("时长", 94);
-            _stepList.Columns.Add("备注", 158);
+            _stepList.Columns.Add("#", 36);
+            _stepList.Columns.Add("类型", 74);
+            _stepList.Columns.Add("动作内容", 252);
+            _stepList.Columns.Add("时长", 98);
+            _stepList.Columns.Add("备注", 132);
             _stepList.DoubleClick += delegate { EditSelectedStep(); };
             _stepList.SelectedIndexChanged += delegate { OnStepSelected(); };
             flowGroup.Controls.Add(_stepList);
 
-            int btnY = 240;
-            var upBtn = MakeSmallBtn("↑ 上移", 12, btnY, 60);
+            int btnY = 234;
+            var upBtn = MakeSmallBtn("↑ 上移", 12, btnY, 62);
             upBtn.Click += delegate { MoveSelectedStep(-1); };
-            var downBtn = MakeSmallBtn("↓ 下移", 76, btnY, 60);
+            var downBtn = MakeSmallBtn("↓ 下移", 78, btnY, 62);
             downBtn.Click += delegate { MoveSelectedStep(1); };
-            var editBtn = MakeSmallBtn("编辑", 140, btnY, 50);
+            var editBtn = MakeSmallBtn("编辑", 144, btnY, 52);
             editBtn.Click += delegate { EditSelectedStep(); };
-            var dupStepBtn = MakeSmallBtn("复制", 194, btnY, 50);
+            var dupStepBtn = MakeSmallBtn("复制", 200, btnY, 52);
             dupStepBtn.Click += delegate { DuplicateSelectedStep(); };
-            var delStepBtn = MakeSmallBtn("删除", 248, btnY, 50);
+            var delStepBtn = MakeSmallBtn("删除", 256, btnY, 52);
             delStepBtn.Click += delegate { DeleteSelectedStep(); };
-            var clearStepsBtn = MakeSmallBtn("清空", 302, btnY, 50);
+            var clearStepsBtn = MakeSmallBtn("清空流程", 312, btnY, 72);
             clearStepsBtn.Click += delegate { ClearAllSteps(); };
-            var addLeftClickBtn = MakeSmallBtn("+ 鼠标左键", 362, btnY, 82);
-            addLeftClickBtn.Click += delegate { AddMouseClickStep(MouseButtonKind.Left); };
-            var addRightClickBtn = MakeSmallBtn("+ 鼠标右键", 448, btnY, 82);
-            addRightClickBtn.Click += delegate { AddMouseClickStep(MouseButtonKind.Right); };
 
             flowGroup.Controls.Add(upBtn);
             flowGroup.Controls.Add(downBtn);
@@ -363,45 +428,94 @@ namespace KeyFlow.UI
             flowGroup.Controls.Add(dupStepBtn);
             flowGroup.Controls.Add(delStepBtn);
             flowGroup.Controls.Add(clearStepsBtn);
-            flowGroup.Controls.Add(addLeftClickBtn);
-            flowGroup.Controls.Add(addRightClickBtn);
 
-            // Recorder sub-bar
-            int recY = 276;
-            _recordBtn = MakeAccentBtn("● 开始录制 (F10)", 12, recY, 145, 28, Color.FromArgb(220, 38, 38));
-            _recordBtn.Click += delegate { ToggleRecording(); };
-            flowGroup.Controls.Add(_recordBtn);
-
-            _keepDelayCheck = new CheckBox { Text = "保留真实延时", Location = new Point(168, recY + 5), AutoSize = true, Checked = true };
-            _keepDelayCheck.CheckedChanged += delegate
+            _liveCursorLabel = new Label
             {
-                if (_suppressEvents) return;
-                _config.RecordKeepRealDelays = _keepDelayCheck.Checked;
-                SaveConfigSilently();
+                Text = "实时光标：(0, 0)",
+                Location = new Point(450, btnY + 5),
+                Size = new Size(178, 18),
+                TextAlign = ContentAlignment.MiddleRight,
+                ForeColor = Color.FromArgb(71, 85, 105)
             };
-            flowGroup.Controls.Add(_keepDelayCheck);
+            flowGroup.Controls.Add(_liveCursorLabel);
 
-            _appendRecordCheck = new CheckBox { Text = "追加到末尾", Location = new Point(275, recY + 5), AutoSize = true, Checked = true };
-            flowGroup.Controls.Add(_appendRecordCheck);
+            // Unified Keyboard + Mouse Recording Sub-panel
+            var recPanel = new Panel
+            {
+                Location = new Point(12, 268),
+                Size = new Size(616, 64),
+                BackColor = Color.FromArgb(254, 242, 242),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+
+            _recordBtn = MakeAccentBtn("● 开始录制 (F10)", 6, 5, 134, 26, Color.FromArgb(220, 38, 38));
+            _recordBtn.Click += delegate { ToggleRecording(); };
+            recPanel.Controls.Add(_recordBtn);
+
+            _recKeyboardCheck = new CheckBox { Text = "录制键盘", Location = new Point(148, 9), AutoSize = true, Checked = true };
+            _recKeyboardCheck.CheckedChanged += delegate { OnRecordOptionChanged(); };
+            recPanel.Controls.Add(_recKeyboardCheck);
+
+            _recMouseClickCheck = new CheckBox { Text = "录制鼠标点击", Location = new Point(226, 9), AutoSize = true, Checked = true };
+            _recMouseClickCheck.CheckedChanged += delegate { OnRecordOptionChanged(); };
+            recPanel.Controls.Add(_recMouseClickCheck);
+
+            _recMouseMoveCheck = new CheckBox { Text = "录制鼠标移动", Location = new Point(328, 9), AutoSize = true, Checked = false };
+            _recMouseMoveCheck.CheckedChanged += delegate { OnRecordOptionChanged(); };
+            recPanel.Controls.Add(_recMouseMoveCheck);
+
+            _recMoveModeCombo = new ComboBox
+            {
+                Location = new Point(432, 6),
+                Width = 174,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Enabled = false
+            };
+            _recMoveModeCombo.Items.Add("相对移动距离 (ΔX, ΔY)");
+            _recMoveModeCombo.Items.Add("固定屏幕坐标 (X, Y)");
+            _recMoveModeCombo.SelectedIndex = 0;
+            _recMoveModeCombo.SelectedIndexChanged += delegate { OnRecordOptionChanged(); };
+            recPanel.Controls.Add(_recMoveModeCombo);
+
+            _keepDelayCheck = new CheckBox { Text = "保留真实延时", Location = new Point(8, 38), AutoSize = true, Checked = true };
+            _keepDelayCheck.CheckedChanged += delegate { OnRecordOptionChanged(); };
+            recPanel.Controls.Add(_keepDelayCheck);
+
+            _appendRecordCheck = new CheckBox { Text = "追加末尾", Location = new Point(112, 38), AutoSize = true, Checked = true };
+            recPanel.Controls.Add(_appendRecordCheck);
+
+            recPanel.Controls.Add(new Label { Text = "移动阈值(px):", Location = new Point(194, 39), AutoSize = true, ForeColor = Color.FromArgb(71, 85, 105) });
+            _recMinPxNumeric = new NumericUpDown
+            {
+                Location = new Point(282, 36),
+                Width = 50,
+                Minimum = 3,
+                Maximum = 500,
+                Value = 15,
+                Enabled = false
+            };
+            _recMinPxNumeric.ValueChanged += delegate { OnRecordOptionChanged(); };
+            recPanel.Controls.Add(_recMinPxNumeric);
 
             _recordStatusLabel = new Label
             {
                 Text = "录制状态：就绪",
-                Location = new Point(372, recY + 6),
-                Size = new Size(240, 20),
+                Location = new Point(340, 39),
+                Size = new Size(268, 18),
                 ForeColor = Color.FromArgb(100, 116, 139),
                 AutoEllipsis = true
             };
-            flowGroup.Controls.Add(_recordStatusLabel);
+            recPanel.Controls.Add(_recordStatusLabel);
 
-            kbTab.Controls.Add(flowGroup);
+            flowGroup.Controls.Add(recPanel);
+            Controls.Add(flowGroup);
 
-            // ========== 4. Bottom Right: Execution, Countdown, Sleep & Status (inside kbTab) ==========
+            // ========== 4. Bottom Right: Execution, Quick Click Presets, Jitter, Timer & Sleep ==========
             var runGroup = new GroupBox
             {
-                Text = "运行控制、定时停止与睡眠",
-                Location = new Point(636, 338),
-                Size = new Size(386, 316),
+                Text = "运行控制、连点频率、定时停止与睡眠",
+                Location = new Point(662, 464),
+                Size = new Size(386, 342),
                 BackColor = Color.White
             };
 
@@ -409,11 +523,11 @@ namespace KeyFlow.UI
             runGroup.Controls.Add(new Label { Text = "每轮间隔 (ms):", Location = new Point(14, ry + 3), AutoSize = true });
             _loopIntervalNumeric = new NumericUpDown
             {
-                Location = new Point(118, ry),
-                Width = 110,
-                Minimum = 1,
+                Location = new Point(114, ry),
+                Width = 108,
+                Minimum = 5,
                 Maximum = 86400000,
-                Increment = 1000,
+                Increment = 100,
                 Value = 20000
             };
             _loopIntervalNumeric.ValueChanged += delegate { OnProfileSettingsChanged(); };
@@ -421,17 +535,37 @@ namespace KeyFlow.UI
 
             _loopIntervalHintLabel = new Label
             {
-                Text = "= 20.0 秒",
-                Location = new Point(236, ry + 3),
-                AutoSize = true,
+                Text = "= 20 秒",
+                Location = new Point(228, ry + 3),
+                Size = new Size(146, 18),
                 ForeColor = Color.FromArgb(71, 85, 105)
             };
             runGroup.Controls.Add(_loopIntervalHintLabel);
 
-            ry += 26;
+            // Quick loop-interval presets (great for switching between rapid auto-clicker & AFK macros!)
+            ry += 28;
+            runGroup.Controls.Add(new Label { Text = "快捷频率:", Location = new Point(14, ry + 4), AutoSize = true, ForeColor = Color.FromArgb(100, 116, 139) });
+            int[] quickMs = new int[] { 50, 100, 500, 1000, 20000 };
+            string[] quickLabels = new string[] { "50ms", "100ms", "500ms", "1秒", "20秒" };
+            int qx = 80;
+            for (int i = 0; i < quickMs.Length; i++)
+            {
+                int msVal = quickMs[i];
+                var qbtn = MakeSmallBtn(quickLabels[i], qx, ry, 54);
+                qbtn.Height = 23;
+                qbtn.Click += delegate
+                {
+                    if (_player.IsRunning) return;
+                    _loopIntervalNumeric.Value = msVal;
+                };
+                runGroup.Controls.Add(qbtn);
+                qx += 58;
+            }
+
+            ry += 27;
             _flowDurationLabel = new Label
             {
-                Text = "总流程耗时：60 ms（每轮间隔需大于总流程耗时）",
+                Text = "总流程耗时：60 ms（0.06 秒）| 间隔合规 ✓",
                 Location = new Point(14, ry),
                 Size = new Size(360, 18),
                 Font = new Font("Microsoft YaHei UI", 8.2f),
@@ -440,26 +574,38 @@ namespace KeyFlow.UI
             };
             runGroup.Controls.Add(_flowDurationLabel);
 
-            ry += 22;
-            runGroup.Controls.Add(new Label { Text = "循环次数:", Location = new Point(14, ry + 3), AutoSize = true });
+            ry += 23;
+            runGroup.Controls.Add(new Label { Text = "随机抖动(±ms):", Location = new Point(14, ry + 3), AutoSize = true });
+            _jitterNumeric = new NumericUpDown
+            {
+                Location = new Point(114, ry),
+                Width = 70,
+                Minimum = 0,
+                Maximum = 60000,
+                Increment = 5,
+                Value = 0
+            };
+            _jitterNumeric.ValueChanged += delegate { OnProfileSettingsChanged(); };
+            runGroup.Controls.Add(_jitterNumeric);
+
+            runGroup.Controls.Add(new Label { Text = "次数(0=无限):", Location = new Point(194, ry + 3), AutoSize = true });
             _repeatCountNumeric = new NumericUpDown
             {
-                Location = new Point(118, ry),
-                Width = 110,
+                Location = new Point(286, ry),
+                Width = 84,
                 Minimum = 0,
-                Maximum = 1000000,
+                Maximum = 10000000,
                 Value = 0
             };
             _repeatCountNumeric.ValueChanged += delegate { OnProfileSettingsChanged(); };
             runGroup.Controls.Add(_repeatCountNumeric);
-            runGroup.Controls.Add(new Label { Text = "(0 = 无限循环)", Location = new Point(236, ry + 3), AutoSize = true, ForeColor = Color.FromArgb(100, 116, 139) });
 
-            ry += 28;
-            runGroup.Controls.Add(new Label { Text = "模拟方式:", Location = new Point(14, ry + 3), AutoSize = true });
+            ry += 30;
+            runGroup.Controls.Add(new Label { Text = "键盘模拟:", Location = new Point(14, ry + 3), AutoSize = true });
             _inputModeCombo = new ComboBox
             {
-                Location = new Point(118, ry),
-                Width = 252,
+                Location = new Point(84, ry),
+                Width = 286,
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
             _inputModeCombo.Items.Add("硬件扫描码 ScanCode (推荐 3D 游戏)");
@@ -477,15 +623,15 @@ namespace KeyFlow.UI
             var sleepPanel = new Panel
             {
                 Location = new Point(12, ry),
-                Size = new Size(362, 60),
+                Size = new Size(362, 58),
                 BackColor = Color.FromArgb(248, 250, 252),
                 BorderStyle = BorderStyle.FixedSingle
             };
 
-            _enableTimerCheck = new CheckBox { Text = "定时停止，运行", Location = new Point(8, 7), AutoSize = true };
+            _enableTimerCheck = new CheckBox { Text = "定时停止，运行", Location = new Point(8, 6), AutoSize = true };
             _timerMinutesNumeric = new NumericUpDown
             {
-                Location = new Point(126, 4),
+                Location = new Point(126, 3),
                 Width = 68,
                 DecimalPlaces = 1,
                 Increment = 10m,
@@ -494,12 +640,12 @@ namespace KeyFlow.UI
                 Value = 60.0m,
                 Enabled = false
             };
-            var minUnitLabel = new Label { Text = "分钟后停止", Location = new Point(200, 8), AutoSize = true };
+            var minUnitLabel = new Label { Text = "分钟后停止", Location = new Point(200, 7), AutoSize = true };
 
             _sleepOnEndCheck = new CheckBox
             {
                 Text = "倒计时结束后电脑进入睡眠模式（10秒缓冲）",
-                Location = new Point(8, 33),
+                Location = new Point(8, 32),
                 AutoSize = true,
                 Enabled = false
             };
@@ -537,7 +683,7 @@ namespace KeyFlow.UI
             runGroup.Controls.Add(sleepPanel);
 
             // Start & Stop big buttons
-            ry += 66;
+            ry += 64;
             _startPauseBtn = MakeAccentBtn("▶ 开始执行 (F8)", 12, ry, 232, 34, Color.FromArgb(37, 99, 235));
             _startPauseBtn.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
             _startPauseBtn.Click += delegate { TogglePlayback(); };
@@ -585,7 +731,7 @@ namespace KeyFlow.UI
             runGroup.Controls.Add(_loopCountLabel);
             runGroup.Controls.Add(_stopTimerLabel);
 
-            kbTab.Controls.Add(runGroup);
+            Controls.Add(runGroup);
         }
 
         private void WireEngineEvents()
@@ -640,8 +786,16 @@ namespace KeyFlow.UI
                 TopMost = _config.AlwaysOnTop;
                 _autoStartCheck.Checked = StartupManager.IsAutoStartEnabled();
 
+                _recKeyboardCheck.Checked = _config.RecordKeyboard;
+                _recMouseClickCheck.Checked = _config.RecordMouseClicks;
+                _recMouseMoveCheck.Checked = _config.RecordMouseMove;
+                _recMoveModeCombo.SelectedIndex = _config.RecordMouseMoveMode == MouseMoveMode.Absolute ? 1 : 0;
+                _recMoveModeCombo.Enabled = _config.RecordMouseMove;
+                _recMinPxNumeric.Value = Math.Max(3, Math.Min(500, _config.RecordMoveMinPixels));
+                _recMinPxNumeric.Enabled = _config.RecordMouseMove;
                 _keepDelayCheck.Checked = _config.RecordKeepRealDelays;
-                _holdMsNumeric.Value = Math.Max(10, Math.Min(10000, _config.DefaultHoldMs));
+
+                _holdMsNumeric.Value = Math.Max(5, Math.Min(10000, _config.DefaultHoldMs));
                 _delayMsNumeric.Value = Math.Max(1, Math.Min(3600000, _config.DefaultStepDelayMs));
 
                 _enableTimerCheck.Checked = _config.EnableStopTimer;
@@ -652,7 +806,7 @@ namespace KeyFlow.UI
 
                 RefreshProfileDropdown();
                 UpdateHotkeyLabelsOnButtons();
-                _keyboard.SetSelectedKeys(new ushort[] { 0x33 }); // Default highlight '3'
+                _keyboard.SetSelectedKeys(new ushort[] { 0x33 });
             }
             finally
             {
@@ -666,9 +820,10 @@ namespace KeyFlow.UI
             try
             {
                 if (_activeProfile == null) return;
-                _loopIntervalNumeric.Value = Math.Max(1, Math.Min(86400000, _activeProfile.LoopIntervalMs));
-                _loopIntervalHintLabel.Text = string.Format("= {0:0.##} 秒", _activeProfile.LoopIntervalMs / 1000.0);
-                _repeatCountNumeric.Value = Math.Max(0, Math.Min(1000000, _activeProfile.RepeatCount));
+                _loopIntervalNumeric.Value = Math.Max(5, Math.Min(86400000, _activeProfile.LoopIntervalMs));
+                UpdateLoopIntervalHint();
+                _jitterNumeric.Value = Math.Max(0, Math.Min(60000, _activeProfile.LoopJitterMs));
+                _repeatCountNumeric.Value = Math.Max(0, Math.Min(10000000, _activeProfile.RepeatCount));
                 _inputModeCombo.SelectedIndex = _activeProfile.UseScanCode ? 0 : 1;
                 _runImmediateCheck.Checked = _activeProfile.RunImmediately;
                 RefreshStepListView(-1);
@@ -690,10 +845,10 @@ namespace KeyFlow.UI
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             _player.Stop(false);
-            if (_mousePanel != null) _mousePanel.Stop(false);
             _recorder.Dispose();
             _hotkeys.Dispose();
             _uiTimer.Stop();
+            _pickTimer.Stop();
             SaveConfigSilently();
             base.OnFormClosing(e);
         }
@@ -707,43 +862,16 @@ namespace KeyFlow.UI
                 {
                     if (action == HotkeyAction.ToggleRun)
                     {
-                        if (_recorder.IsRecording)
-                        {
-                            // Ignore while recording
-                        }
-                        else if (_player.IsRunning)
-                        {
-                            StopPlayback(false);
-                        }
-                        else if (_mousePanel != null && _mousePanel.IsRunning)
-                        {
-                            _mousePanel.Stop(false);
-                        }
-                        else if (_mainTabs != null && _mainTabs.SelectedIndex == 1 && _mousePanel != null)
-                        {
-                            _mousePanel.ToggleStartPause();
-                        }
-                        else
-                        {
-                            TogglePlayback();
-                        }
+                        if (!_recorder.IsRecording) TogglePlayback();
                     }
                     else if (action == HotkeyAction.StopRun)
                     {
                         if (_recorder.IsRecording) ToggleRecording();
-                        else
-                        {
-                            if (_player.IsRunning) StopPlayback(true);
-                            if (_mousePanel != null && _mousePanel.IsRunning) _mousePanel.Stop(true);
-                        }
+                        else StopPlayback(true);
                     }
                     else if (action == HotkeyAction.ToggleRecord)
                     {
-                        if (!_player.IsRunning && (_mousePanel == null || !_mousePanel.IsRunning))
-                        {
-                            if (_mainTabs != null && _mainTabs.SelectedIndex != 0) _mainTabs.SelectedIndex = 0;
-                            ToggleRecording();
-                        }
+                        if (!_player.IsRunning) ToggleRecording();
                     }
                 }
             }
@@ -801,10 +929,6 @@ namespace KeyFlow.UI
             _startPauseBtn.Text = _player.IsRunning ? ("⏸ 暂停 (" + t + ")") : ("▶ 开始执行 (" + t + ")");
             _stopBtn.Text = "■ 停止 (" + s + ")";
             _recordBtn.Text = _recorder.IsRecording ? ("■ 停止录制 (" + r + ")") : ("● 开始录制 (" + r + ")");
-            if (_mousePanel != null)
-            {
-                _mousePanel.UpdateHotkeyLabels(t, s);
-            }
         }
 
         // ==================== Profile Management ====================
@@ -821,10 +945,7 @@ namespace KeyFlow.UI
                     _profileCombo.Items.Add(_config.Profiles[i].Name);
                     if (_config.Profiles[i] == _activeProfile) activeIdx = i;
                 }
-                if (_profileCombo.Items.Count > 0)
-                {
-                    _profileCombo.SelectedIndex = activeIdx;
-                }
+                if (_profileCombo.Items.Count > 0) _profileCombo.SelectedIndex = activeIdx;
             }
             finally
             {
@@ -967,12 +1088,109 @@ namespace KeyFlow.UI
             return false;
         }
 
-        // ==================== Step Editing & Virtual Keyboard ====================
+        // ==================== Keyboard & Mouse Action Builders ====================
 
         private void UpdateSelectedKeysPreview()
         {
             var keys = _keyboard.GetSelectedKeys();
             _selectedKeysLabel.Text = "已选：" + KeyCatalog.FormatChord(keys);
+        }
+
+        private void SyncMouseBuilderMode()
+        {
+            int idx = _mousePosModeCombo.SelectedIndex;
+            bool needCoords = idx == 1 || idx == 2;
+            _mouseXNumeric.Enabled = needCoords && !_player.IsRunning;
+            _mouseYNumeric.Enabled = needCoords && !_player.IsRunning;
+            _mouseMoveDurNumeric.Enabled = needCoords && !_player.IsRunning;
+            _mouseXLabel.Text = idx == 2 ? "ΔX:" : "X:";
+            _mouseYLabel.Text = idx == 2 ? "ΔY:" : "Y:";
+        }
+
+        private string GetSelectedMouseButton()
+        {
+            int idx = _mouseBtnCombo.SelectedIndex;
+            if (idx == 1) return MouseButtonKind.Right;
+            if (idx == 2) return MouseButtonKind.Middle;
+            if (idx == 3) return MouseButtonKind.X1;
+            if (idx == 4) return MouseButtonKind.X2;
+            return MouseButtonKind.Left;
+        }
+
+        private string GetSelectedMouseMoveMode()
+        {
+            if (_mousePosModeCombo.SelectedIndex == 1) return MouseMoveMode.Absolute;
+            if (_mousePosModeCombo.SelectedIndex == 2) return MouseMoveMode.Relative;
+            return MouseMoveMode.Current;
+        }
+
+        private void StartCoordinatePick()
+        {
+            if (_player.IsRunning) return;
+            _pickCountdown = 3;
+            _pickPosBtn.Enabled = false;
+            _pickPosBtn.Text = "3秒...";
+            _pickTimer.Start();
+        }
+
+        private void OnPickCoordinateTick()
+        {
+            _pickCountdown--;
+            if (_pickCountdown > 0)
+            {
+                _pickPosBtn.Text = _pickCountdown + "秒...";
+                return;
+            }
+
+            _pickTimer.Stop();
+            Point p = Cursor.Position;
+            _mousePosModeCombo.SelectedIndex = 1; // Switch to Absolute fixed coordinates
+            _mouseXNumeric.Value = Math.Max(-20000, Math.Min(20000, p.X));
+            _mouseYNumeric.Value = Math.Max(-20000, Math.Min(20000, p.Y));
+            _pickPosBtn.Enabled = true;
+            _pickPosBtn.Text = "◎ 拾取";
+        }
+
+        private void AddMouseClickFromBuilder()
+        {
+            if (_player.IsRunning) return;
+            string btn = GetSelectedMouseButton();
+            bool dbl = _mouseClickTypeCombo.SelectedIndex == 1;
+            string mode = GetSelectedMouseMoveMode();
+            int x = (int)_mouseXNumeric.Value;
+            int y = (int)_mouseYNumeric.Value;
+            int moveDur = (int)_mouseMoveDurNumeric.Value;
+            int hold = Math.Max(5, Math.Min(2000, (int)_holdMsNumeric.Value));
+
+            InsertOrAppendStep(MacroStep.CreateMouseClick(btn, hold, dbl, mode, x, y, moveDur, string.Empty));
+        }
+
+        private void AddMouseMoveFromBuilder()
+        {
+            if (_player.IsRunning) return;
+            string mode = GetSelectedMouseMoveMode();
+            if (mode == MouseMoveMode.Current)
+            {
+                _mousePosModeCombo.SelectedIndex = 2; // Switch to Relative distance mode
+                mode = MouseMoveMode.Relative;
+                if (_mouseXNumeric.Value == 0 && _mouseYNumeric.Value == 0)
+                {
+                    MessageBox.Show("已切换为「相对移动」模式，请填写 ΔX / ΔY 移动像素距离（或切到「固定坐标」拾取坐标）后再点添加。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+            }
+            int x = (int)_mouseXNumeric.Value;
+            int y = (int)_mouseYNumeric.Value;
+            int dur = (int)_mouseMoveDurNumeric.Value;
+            InsertOrAppendStep(MacroStep.CreateMouseMove(mode, x, y, dur, string.Empty));
+        }
+
+        private void AddMouseStateFromBuilder(bool isDown)
+        {
+            if (_player.IsRunning) return;
+            string btn = GetSelectedMouseButton();
+            string mode = GetSelectedMouseMoveMode();
+            InsertOrAppendStep(MacroStep.CreateMouseState(isDown, btn, mode, (int)_mouseXNumeric.Value, (int)_mouseYNumeric.Value, string.Empty));
         }
 
         private void AddSelectedKeysToSteps(string kind)
@@ -988,7 +1206,7 @@ namespace KeyFlow.UI
             MacroStep step;
             if (kind == MacroStepKind.KeyDown) step = MacroStep.CreateKeyState(true, keys, string.Empty);
             else if (kind == MacroStepKind.KeyUp) step = MacroStep.CreateKeyState(false, keys, string.Empty);
-            else step = MacroStep.CreateKeyPress(keys, (int)_holdMsNumeric.Value, string.Empty);
+            else step = MacroStep.CreateKeyPress(keys, Math.Max(10, (int)_holdMsNumeric.Value), string.Empty);
 
             _config.DefaultHoldMs = (int)_holdMsNumeric.Value;
             InsertOrAppendStep(step);
@@ -1012,9 +1230,9 @@ namespace KeyFlow.UI
             }
 
             var step = _activeProfile.Steps[idx];
-            if (step.Kind == MacroStepKind.Delay) step.Kind = MacroStepKind.KeyPress;
+            step.Kind = MacroStepKind.KeyPress;
             step.Keys = keys;
-            step.HoldMs = (int)_holdMsNumeric.Value;
+            step.HoldMs = Math.Max(10, (int)_holdMsNumeric.Value);
             RefreshStepListView(idx);
             SaveConfigSilently();
         }
@@ -1025,13 +1243,6 @@ namespace KeyFlow.UI
             int ms = (int)_delayMsNumeric.Value;
             _config.DefaultStepDelayMs = ms;
             InsertOrAppendStep(MacroStep.CreateDelay(ms, string.Empty));
-        }
-
-        private void AddMouseClickStep(string mouseButton)
-        {
-            if (_player.IsRunning) return;
-            int hold = (int)_holdMsNumeric.Value;
-            InsertOrAppendStep(MacroStep.CreateMouseClick(mouseButton, hold, string.Empty));
         }
 
         private void InsertOrAppendStep(MacroStep step)
@@ -1049,7 +1260,7 @@ namespace KeyFlow.UI
             if (idx >= 0 && idx < _activeProfile.Steps.Count)
             {
                 var step = _activeProfile.Steps[idx];
-                if (step.Kind != MacroStepKind.Delay && step.Keys != null && step.Keys.Count > 0)
+                if (!step.IsMouseStep() && step.Kind != MacroStepKind.Delay && step.Keys != null && step.Keys.Count > 0)
                 {
                     _keyboard.SetSelectedKeys(step.Keys);
                 }
@@ -1149,6 +1360,10 @@ namespace KeyFlow.UI
                     {
                         item.ForeColor = Color.FromArgb(14, 116, 144);
                     }
+                    else if (s.IsMouseStep())
+                    {
+                        item.ForeColor = Color.FromArgb(79, 70, 229);
+                    }
                     else if (s.Keys != null && s.Keys.Count > 1)
                     {
                         item.ForeColor = Color.FromArgb(180, 83, 9);
@@ -1186,6 +1401,20 @@ namespace KeyFlow.UI
             }
         }
 
+        private void UpdateLoopIntervalHint()
+        {
+            if (_activeProfile == null) return;
+            int ms = _activeProfile.LoopIntervalMs;
+            if (ms < 1000)
+            {
+                _loopIntervalHintLabel.Text = string.Format("= {0:0.#} 次/秒", 1000.0 / Math.Max(1, ms));
+            }
+            else
+            {
+                _loopIntervalHintLabel.Text = string.Format("= {0:0.##} 秒", ms / 1000.0);
+            }
+        }
+
         private void HighlightExecutingStep(int stepIdx)
         {
             for (int i = 0; i < _stepList.Items.Count; i++)
@@ -1194,7 +1423,22 @@ namespace KeyFlow.UI
             }
         }
 
-        // ==================== Macro Recording ====================
+        // ==================== Unified Keyboard + Mouse Recording ====================
+
+        private void OnRecordOptionChanged()
+        {
+            if (_suppressEvents) return;
+            _config.RecordKeyboard = _recKeyboardCheck.Checked;
+            _config.RecordMouseClicks = _recMouseClickCheck.Checked;
+            _config.RecordMouseMove = _recMouseMoveCheck.Checked;
+            _config.RecordMouseMoveMode = _recMoveModeCombo.SelectedIndex == 1 ? MouseMoveMode.Absolute : MouseMoveMode.Relative;
+            _config.RecordMoveMinPixels = (int)_recMinPxNumeric.Value;
+            _config.RecordKeepRealDelays = _keepDelayCheck.Checked;
+
+            _recMoveModeCombo.Enabled = _config.RecordMouseMove && !_recorder.IsRecording;
+            _recMinPxNumeric.Enabled = _config.RecordMouseMove && !_recorder.IsRecording;
+            SaveConfigSilently();
+        }
 
         private void ToggleRecording()
         {
@@ -1202,23 +1446,41 @@ namespace KeyFlow.UI
 
             if (!_recorder.IsRecording)
             {
-                _recorder.SetIgnoredHotkeys(_config.ToggleHotkey, _config.StopHotkey, _config.RecordHotkey);
-                if (!_recorder.Start())
+                if (!_recKeyboardCheck.Checked && !_recMouseClickCheck.Checked && !_recMouseMoveCheck.Checked)
                 {
-                    MessageBox.Show("无法启动键盘录制钩子，请确认程序具有管理员权限。", "录制失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("请至少勾选「录制键盘」「录制鼠标点击」或「录制鼠标移动」中的一项。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                var opt = new RecordOptions
+                {
+                    RecordKeyboard = _recKeyboardCheck.Checked,
+                    RecordMouseClicks = _recMouseClickCheck.Checked,
+                    RecordMouseMove = _recMouseMoveCheck.Checked,
+                    MouseMoveMode = _recMoveModeCombo.SelectedIndex == 1 ? MouseMoveMode.Absolute : MouseMoveMode.Relative,
+                    MinMovePixels = (int)_recMinPxNumeric.Value,
+                    KeepRealDelays = _keepDelayCheck.Checked,
+                    DefaultDelayMs = (int)_delayMsNumeric.Value,
+                    DefaultHoldMs = (int)_holdMsNumeric.Value
+                };
+
+                _recorder.SetIgnoredHotkeys(_config.ToggleHotkey, _config.StopHotkey, _config.RecordHotkey);
+                if (!_recorder.Start(opt))
+                {
+                    MessageBox.Show("无法启动录制钩子，请确认程序以管理员权限运行。", "录制失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
 
                 SetEditingEnabled(false);
                 _recordBtn.Enabled = true;
                 _recordBtn.BackColor = Color.FromArgb(185, 28, 28);
-                _recordStatusLabel.Text = "录制中... 请在任意窗口按键，按 " + _config.RecordHotkey.ToDisplayString() + " 结束";
+                _recordStatusLabel.Text = "录制中... 按 " + _config.RecordHotkey.ToDisplayString() + " 结束（自动忽略本窗口点击）";
                 _recordStatusLabel.ForeColor = Color.FromArgb(220, 38, 38);
                 UpdateHotkeyLabelsOnButtons();
             }
             else
             {
-                var recorded = _recorder.Stop(_keepDelayCheck.Checked, (int)_delayMsNumeric.Value, (int)_holdMsNumeric.Value);
+                var recorded = _recorder.Stop();
                 SetEditingEnabled(true);
                 _recordBtn.BackColor = Color.FromArgb(220, 38, 38);
                 UpdateHotkeyLabelsOnButtons();
@@ -1232,12 +1494,12 @@ namespace KeyFlow.UI
                     _activeProfile.Steps.AddRange(recorded);
                     RefreshStepListView(_activeProfile.Steps.Count - 1);
                     SaveConfigSilently();
-                    _recordStatusLabel.Text = "录制完成：已写入 " + recorded.Count + " 个步骤";
+                    _recordStatusLabel.Text = "录制完成：写入 " + recorded.Count + " 个步骤";
                     _recordStatusLabel.ForeColor = Color.FromArgb(22, 163, 74);
                 }
                 else
                 {
-                    _recordStatusLabel.Text = "录制已结束（未捕获到有效按键）";
+                    _recordStatusLabel.Text = "录制结束（未捕获到有效动作）";
                     _recordStatusLabel.ForeColor = Color.FromArgb(100, 116, 139);
                 }
             }
@@ -1249,7 +1511,8 @@ namespace KeyFlow.UI
         {
             if (_suppressEvents || _activeProfile == null) return;
             _activeProfile.LoopIntervalMs = (int)_loopIntervalNumeric.Value;
-            _loopIntervalHintLabel.Text = string.Format("= {0:0.##} 秒", _activeProfile.LoopIntervalMs / 1000.0);
+            UpdateLoopIntervalHint();
+            _activeProfile.LoopJitterMs = (int)_jitterNumeric.Value;
             _activeProfile.RepeatCount = (int)_repeatCountNumeric.Value;
             _activeProfile.UseScanCode = (_inputModeCombo.SelectedIndex == 0);
             _activeProfile.RunImmediately = _runImmediateCheck.Checked;
@@ -1273,13 +1536,9 @@ namespace KeyFlow.UI
 
         private void StartPlayback()
         {
-            if (_mousePanel != null && _mousePanel.IsRunning)
-            {
-                _mousePanel.Stop(false);
-            }
             if (_activeProfile == null || _activeProfile.Steps == null || _activeProfile.Steps.Count == 0)
             {
-                MessageBox.Show("当前流程没有任何步骤，请先通过虚拟键盘添加或录制按键。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("当前流程没有任何步骤，请先通过虚拟键盘/鼠标区添加或录制动作。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -1372,6 +1631,9 @@ namespace KeyFlow.UI
 
         private void RefreshLiveStatus()
         {
+            Point pt = Cursor.Position;
+            _liveCursorLabel.Text = string.Format("实时光标：({0}, {1})", pt.X, pt.Y);
+
             if (!_player.IsRunning)
             {
                 _stopTimerLabel.Text = _enableTimerCheck.Checked
@@ -1411,14 +1673,29 @@ namespace KeyFlow.UI
             _profileCombo.Enabled = enabled;
             _keyboard.Enabled = enabled;
             _stepList.Enabled = enabled;
+            _mouseBtnCombo.Enabled = enabled;
+            _mouseClickTypeCombo.Enabled = enabled;
+            _mousePosModeCombo.Enabled = enabled;
+            SyncMouseBuilderMode();
+            _pickPosBtn.Enabled = enabled;
+
+            _recKeyboardCheck.Enabled = enabled;
+            _recMouseClickCheck.Enabled = enabled;
+            _recMouseMoveCheck.Enabled = enabled;
+            _recMoveModeCombo.Enabled = enabled && _recMouseMoveCheck.Checked;
+            _recMinPxNumeric.Enabled = enabled && _recMouseMoveCheck.Checked;
+            _keepDelayCheck.Enabled = enabled;
+            _appendRecordCheck.Enabled = enabled;
+            _recordBtn.Enabled = enabled || _recorder.IsRecording;
+
             _loopIntervalNumeric.Enabled = enabled;
+            _jitterNumeric.Enabled = enabled;
             _repeatCountNumeric.Enabled = enabled;
             _inputModeCombo.Enabled = enabled;
             _runImmediateCheck.Enabled = enabled;
             _enableTimerCheck.Enabled = enabled;
             _timerMinutesNumeric.Enabled = enabled && _enableTimerCheck.Checked;
             _sleepOnEndCheck.Enabled = enabled && _enableTimerCheck.Checked;
-            _recordBtn.Enabled = enabled || _recorder.IsRecording;
         }
 
         private void OnAutoStartToggled()
@@ -1443,7 +1720,6 @@ namespace KeyFlow.UI
             }
             catch
             {
-                // Non-fatal in read-only directories
             }
         }
 
@@ -1455,7 +1731,7 @@ namespace KeyFlow.UI
             {
                 Text = text,
                 Location = new Point(x, y),
-                Size = new Size(width, 26),
+                Size = new Size(width, 25),
                 BackColor = Color.FromArgb(241, 245, 249),
                 ForeColor = Color.FromArgb(15, 23, 42),
                 FlatStyle = FlatStyle.Flat,
@@ -1505,10 +1781,7 @@ namespace KeyFlow.UI
                 form.AcceptButton = ok;
                 form.CancelButton = cancel;
 
-                if (form.ShowDialog() == DialogResult.OK)
-                {
-                    return tb.Text.Trim();
-                }
+                if (form.ShowDialog() == DialogResult.OK) return tb.Text.Trim();
                 return null;
             }
         }
@@ -1517,10 +1790,7 @@ namespace KeyFlow.UI
         {
             char[] invalid = Path.GetInvalidFileNameChars();
             string s = name;
-            for (int i = 0; i < invalid.Length; i++)
-            {
-                s = s.Replace(invalid[i], '_');
-            }
+            for (int i = 0; i < invalid.Length; i++) s = s.Replace(invalid[i], '_');
             return string.IsNullOrEmpty(s) ? "profile" : s;
         }
     }

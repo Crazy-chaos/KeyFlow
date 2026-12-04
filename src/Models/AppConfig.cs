@@ -69,6 +69,9 @@ namespace KeyFlow.Models
         [DataMember(Order = 6)]
         public bool RunImmediately { get; set; }
 
+        [DataMember(Order = 7)]
+        public int LoopJitterMs { get; set; }
+
         public MacroProfile()
         {
             Name = "未命名方案";
@@ -77,6 +80,7 @@ namespace KeyFlow.Models
             RepeatCount = 0;
             UseScanCode = true;
             RunImmediately = true;
+            LoopJitterMs = 0;
         }
 
         public MacroProfile Clone(string newName)
@@ -87,6 +91,7 @@ namespace KeyFlow.Models
             copy.RepeatCount = RepeatCount;
             copy.UseScanCode = UseScanCode;
             copy.RunImmediately = RunImmediately;
+            copy.LoopJitterMs = LoopJitterMs;
             copy.Steps = new List<MacroStep>();
             if (Steps != null)
             {
@@ -110,9 +115,18 @@ namespace KeyFlow.Models
                 {
                     total += Math.Max(1, s.DelayMs);
                 }
+                else if (s.Kind == MacroStepKind.MouseMove)
+                {
+                    total += Math.Max(0, s.MoveDurationMs);
+                }
                 else if (s.Kind == MacroStepKind.MouseClick)
                 {
-                    total += Math.Max(10, s.HoldMs);
+                    if (s.MoveMode != MouseMoveMode.Current && s.MoveDurationMs > 0)
+                    {
+                        total += s.MoveDurationMs;
+                    }
+                    int hold = Math.Max(5, s.HoldMs);
+                    total += s.DoubleClick ? (hold * 2 + 35) : hold;
                 }
                 else if (s.Kind == MacroStepKind.KeyPress)
                 {
@@ -174,7 +188,19 @@ namespace KeyFlow.Models
         public List<MacroProfile> Profiles { get; set; }
 
         [DataMember(Order = 13)]
-        public MouseClickerConfig MouseClicker { get; set; }
+        public bool RecordKeyboard { get; set; }
+
+        [DataMember(Order = 14)]
+        public bool RecordMouseClicks { get; set; }
+
+        [DataMember(Order = 15)]
+        public bool RecordMouseMove { get; set; }
+
+        [DataMember(Order = 16)]
+        public string RecordMouseMoveMode { get; set; }
+
+        [DataMember(Order = 17)]
+        public int RecordMoveMinPixels { get; set; }
 
         public AppConfig()
         {
@@ -190,7 +216,11 @@ namespace KeyFlow.Models
             SleepOnTimerEnd = false;
             ActiveProfileName = "默认挂机 (每20秒按3)";
             Profiles = new List<MacroProfile>();
-            MouseClicker = new MouseClickerConfig();
+            RecordKeyboard = true;
+            RecordMouseClicks = true;
+            RecordMouseMove = false;
+            RecordMouseMoveMode = MouseMoveMode.Relative;
+            RecordMoveMinPixels = 15;
         }
 
         public static AppConfig CreateDefault()
@@ -207,15 +237,25 @@ namespace KeyFlow.Models
             cfg.Profiles.Add(p1);
 
             var p2 = new MacroProfile();
-            p2.Name = "流程示例 (按3→等30ms→按4)";
-            p2.LoopIntervalMs = 2000;
+            p2.Name = "鼠标左键连点 (每100ms)";
+            p2.LoopIntervalMs = 100;
             p2.RepeatCount = 0;
             p2.UseScanCode = true;
             p2.RunImmediately = true;
-            p2.Steps.Add(MacroStep.CreateKeyPress(new ushort[] { 0x33 }, 60, "技能 3"));
-            p2.Steps.Add(MacroStep.CreateDelay(30, "间隔 30ms"));
-            p2.Steps.Add(MacroStep.CreateKeyPress(new ushort[] { 0x34 }, 60, "技能 4"));
+            p2.Steps.Add(MacroStep.CreateMouseClick(MouseButtonKind.Left, 25, false, MouseMoveMode.Current, 0, 0, 0, "左键连点"));
             cfg.Profiles.Add(p2);
+
+            var p3 = new MacroProfile();
+            p3.Name = "键鼠混合流程 (按3→移鼠→左键)";
+            p3.LoopIntervalMs = 2000;
+            p3.RepeatCount = 0;
+            p3.UseScanCode = true;
+            p3.RunImmediately = true;
+            p3.Steps.Add(MacroStep.CreateKeyPress(new ushort[] { 0x33 }, 60, "按键 3"));
+            p3.Steps.Add(MacroStep.CreateDelay(30, "间隔 30ms"));
+            p3.Steps.Add(MacroStep.CreateMouseMove(MouseMoveMode.Relative, 80, 0, 40, "右移 80px"));
+            p3.Steps.Add(MacroStep.CreateMouseClick(MouseButtonKind.Left, 25, false, MouseMoveMode.Current, 0, 0, 0, "左键点击"));
+            cfg.Profiles.Add(p3);
 
             cfg.ActiveProfileName = p1.Name;
             return cfg;

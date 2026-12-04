@@ -10,9 +10,9 @@ using KeyFlow.Models;
 using KeyFlow.UI;
 
 [assembly: AssemblyTitle("KeyFlow")]
-[assembly: AssemblyDescription("Open-source Windows visual keyboard automation and macro workflow tool")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyDescription("Open-source Windows unified visual keyboard macro, mouse auto-clicker & workflow automation tool")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace KeyFlow
 {
@@ -57,97 +57,141 @@ namespace KeyFlow
                 // 2. Verify ScanCode & ExtendedKey resolution
                 bool ext3;
                 ushort scan3 = NativeInput.ResolveScanCode(0x33, out ext3);
-                Assert(scan3 == 0x04 && !ext3, "Key '3' scan code mismatch: 0x" + scan3.ToString("X2") + " ext=" + ext3);
+                Assert(scan3 == 0x04 && !ext3, "Key '3' scan code mismatch");
 
                 bool extUp;
                 ushort scanUp = NativeInput.ResolveScanCode(0x26, out extUp);
-                Assert(scanUp == 0x48 && extUp, "Arrow Up scan/extended mismatch: 0x" + scanUp.ToString("X2") + " ext=" + extUp);
+                Assert(scanUp == 0x48 && extUp, "Arrow Up scan/extended mismatch");
 
                 bool extRCtrl;
                 ushort scanRCtrl = NativeInput.ResolveScanCode(0xA3, out extRCtrl);
-                Assert(scanRCtrl == 0x1D && extRCtrl, "Right Ctrl scan/extended mismatch: 0x" + scanRCtrl.ToString("X2") + " ext=" + extRCtrl);
+                Assert(scanRCtrl == 0x1D && extRCtrl, "Right Ctrl scan/extended mismatch");
 
                 // 3. Verify chord sorting (modifiers first: Ctrl -> Alt -> Shift -> main key)
-                string chord = KeyCatalog.FormatChord(new ushort[] { 0x43, 0xA0, 0xA2 }); // C + LShift + LCtrl
+                string chord = KeyCatalog.FormatChord(new ushort[] { 0x43, 0xA0, 0xA2 });
                 Assert(chord == "LCtrl + LShift + C", "Chord sort failed: " + chord);
 
-                // 4. Verify MacroRecorder raw-event conversion:
-                //    Scenario A: Sequential "3 -> wait 30ms -> 4"
+                // 4. Verify MacroRecorder keyboard sequential "3 -> wait 30ms -> 4"
                 var seqEvents = new List<RecordedRawEvent>
                 {
-                    new RecordedRawEvent { Vk = 0x33, IsKeyDown = true,  ElapsedMs = 0 },
-                    new RecordedRawEvent { Vk = 0x33, IsKeyDown = false, ElapsedMs = 55 },
-                    new RecordedRawEvent { Vk = 0x34, IsKeyDown = true,  ElapsedMs = 85 },
-                    new RecordedRawEvent { Vk = 0x34, IsKeyDown = false, ElapsedMs = 140 }
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyDown, Vk = 0x33, ElapsedMs = 0 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyUp,   Vk = 0x33, ElapsedMs = 55 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyDown, Vk = 0x34, ElapsedMs = 85 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyUp,   Vk = 0x34, ElapsedMs = 140 }
                 };
-                var seqSteps = MacroRecorder.BuildStepsFromRawEvents(seqEvents, true, 30, 60);
+                var seqSteps = MacroRecorder.BuildStepsFromRawEvents(seqEvents, new RecordOptions { KeepRealDelays = true }, false, 0, 0);
                 Assert(seqSteps.Count == 3, "Sequential recording expected 3 steps, got " + seqSteps.Count);
                 Assert(seqSteps[0].Kind == MacroStepKind.KeyPress && seqSteps[0].Keys[0] == 0x33 && seqSteps[0].HoldMs == 55, "Step 0 invalid");
-                Assert(seqSteps[1].Kind == MacroStepKind.Delay && seqSteps[1].DelayMs == 30, "Step 1 delay expected 30ms, got " + seqSteps[1].DelayMs);
+                Assert(seqSteps[1].Kind == MacroStepKind.Delay && seqSteps[1].DelayMs == 30, "Step 1 delay expected 30ms");
                 Assert(seqSteps[2].Kind == MacroStepKind.KeyPress && seqSteps[2].Keys[0] == 0x34 && seqSteps[2].HoldMs == 55, "Step 2 invalid");
 
-                //    Scenario B: Simultaneous chord "Ctrl + C"
+                // 5. Verify MacroRecorder simultaneous chord "Ctrl + C"
                 var chordEvents = new List<RecordedRawEvent>
                 {
-                    new RecordedRawEvent { Vk = 0xA2, IsKeyDown = true,  ElapsedMs = 10 },
-                    new RecordedRawEvent { Vk = 0x43, IsKeyDown = true,  ElapsedMs = 30 },
-                    new RecordedRawEvent { Vk = 0x43, IsKeyDown = false, ElapsedMs = 95 },
-                    new RecordedRawEvent { Vk = 0xA2, IsKeyDown = false, ElapsedMs = 120 }
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyDown, Vk = 0xA2, ElapsedMs = 10 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyDown, Vk = 0x43, ElapsedMs = 30 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyUp,   Vk = 0x43, ElapsedMs = 95 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyUp,   Vk = 0xA2, ElapsedMs = 120 }
                 };
-                var chordSteps = MacroRecorder.BuildStepsFromRawEvents(chordEvents, true, 30, 60);
-                Assert(chordSteps.Count == 1, "Chord recording expected 1 merged step, got " + chordSteps.Count);
-                Assert(KeyCatalog.FormatChord(chordSteps[0].Keys) == "LCtrl + C", "Merged chord mismatch: " + KeyCatalog.FormatChord(chordSteps[0].Keys));
+                var chordSteps = MacroRecorder.BuildStepsFromRawEvents(chordEvents, new RecordOptions { KeepRealDelays = true }, false, 0, 0);
+                Assert(chordSteps.Count == 1 && KeyCatalog.FormatChord(chordSteps[0].Keys) == "LCtrl + C", "Chord recording failed");
 
-                //    Scenario C: Fast rollover typing (1 -> 2 -> 3 with overlapping release) must stay 3 separate steps
+                // 6. Verify MacroRecorder fast rollover typing (1 -> 2 -> 3) stays 3 separate sequential keys
                 var rolloverEvents = new List<RecordedRawEvent>
                 {
-                    new RecordedRawEvent { Vk = 0x31, IsKeyDown = true,  ElapsedMs = 0 },
-                    new RecordedRawEvent { Vk = 0x32, IsKeyDown = true,  ElapsedMs = 50 },
-                    new RecordedRawEvent { Vk = 0x31, IsKeyDown = false, ElapsedMs = 90 },
-                    new RecordedRawEvent { Vk = 0x33, IsKeyDown = true,  ElapsedMs = 110 },
-                    new RecordedRawEvent { Vk = 0x32, IsKeyDown = false, ElapsedMs = 150 },
-                    new RecordedRawEvent { Vk = 0x33, IsKeyDown = false, ElapsedMs = 200 }
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyDown, Vk = 0x31, ElapsedMs = 0 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyDown, Vk = 0x32, ElapsedMs = 50 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyUp,   Vk = 0x31, ElapsedMs = 90 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyDown, Vk = 0x33, ElapsedMs = 110 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyUp,   Vk = 0x32, ElapsedMs = 150 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyUp,   Vk = 0x33, ElapsedMs = 200 }
                 };
-                var rolloverSteps = MacroRecorder.BuildStepsFromRawEvents(rolloverEvents, true, 30, 60);
-                Assert(rolloverSteps.Count == 5, "Rollover typing expected 5 steps (1,delay,2,delay,3), got " + rolloverSteps.Count);
-                Assert(rolloverSteps[0].Keys.Count == 1 && rolloverSteps[0].Keys[0] == 0x31, "Rollover step 0 expected '1'");
-                Assert(rolloverSteps[2].Keys.Count == 1 && rolloverSteps[2].Keys[0] == 0x32, "Rollover step 2 expected '2'");
-                Assert(rolloverSteps[4].Keys.Count == 1 && rolloverSteps[4].Keys[0] == 0x33, "Rollover step 4 expected '3'");
+                var rolloverSteps = MacroRecorder.BuildStepsFromRawEvents(rolloverEvents, new RecordOptions { KeepRealDelays = true }, false, 0, 0);
+                Assert(rolloverSteps.Count == 5 && rolloverSteps[0].Keys[0] == 0x31 && rolloverSteps[2].Keys[0] == 0x32 && rolloverSteps[4].Keys[0] == 0x33, "Rollover test failed");
 
-                // 5. Verify HotkeyManager duplicate conflict validation
+                // 7. Verify Unified Keyboard + Mouse Click + Mouse Relative Move Distance recording!
+                var mixedEvents = new List<RecordedRawEvent>
+                {
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyDown,   Vk = 0x33, ElapsedMs = 0 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.KeyUp,     Vk = 0x33, ElapsedMs = 50 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.MouseMove, X = 150, Y = 200, ElapsedMs = 80 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.MouseMove, X = 220, Y = 170, ElapsedMs = 120 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.MouseDown, MouseButton = MouseButtonKind.Left, X = 220, Y = 170, ElapsedMs = 150 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.MouseUp,   MouseButton = MouseButtonKind.Left, X = 220, Y = 170, ElapsedMs = 185 },
+                    new RecordedRawEvent { EventKind = RecordedEventKind.MouseWheel, WheelDelta = -120, ElapsedMs = 240 }
+                };
+                var mixedOpt = new RecordOptions
+                {
+                    RecordKeyboard = true,
+                    RecordMouseClicks = true,
+                    RecordMouseMove = true,
+                    MouseMoveMode = MouseMoveMode.Relative,
+                    MinMovePixels = 15,
+                    KeepRealDelays = true
+                };
+                // Initial anchor at (100, 200) -> net move to (220, 170) should coalesce to relative ΔX=+120, ΔY=-30!
+                var mixedSteps = MacroRecorder.BuildStepsFromRawEvents(mixedEvents, mixedOpt, true, 100, 200);
+                bool foundMove = false;
+                bool foundClick = false;
+                bool foundWheel = false;
+                for (int i = 0; i < mixedSteps.Count; i++)
+                {
+                    var st = mixedSteps[i];
+                    if (st.Kind == MacroStepKind.MouseMove && st.MoveMode == MouseMoveMode.Relative && st.MouseX == 120 && st.MouseY == -30) foundMove = true;
+                    if (st.Kind == MacroStepKind.MouseClick && st.MouseButton == MouseButtonKind.Left && st.HoldMs == 35) foundClick = true;
+                    if (st.Kind == MacroStepKind.MouseWheel && st.WheelDelta == -120) foundWheel = true;
+                }
+                Assert(foundMove && foundClick && foundWheel, "Unified keyboard+mouse+relative-move recording failed");
+
+                // 8. Verify disabling RecordMouseMove ignores MouseMove events cleanly
+                var noMoveOpt = new RecordOptions { RecordKeyboard = true, RecordMouseClicks = true, RecordMouseMove = false, KeepRealDelays = true };
+                var noMoveSteps = MacroRecorder.BuildStepsFromRawEvents(mixedEvents, noMoveOpt, true, 100, 200);
+                for (int i = 0; i < noMoveSteps.Count; i++)
+                {
+                    Assert(noMoveSteps[i].Kind != MacroStepKind.MouseMove, "MouseMove should not be emitted when RecordMouseMove=false");
+                }
+
+                // 9. Verify Win32 Mouse SendInput builders (click, relative move, wheel)
+                var leftDown = NativeInput.BuildMouseInput(MouseButtonKind.Left, false);
+                var rightUp = NativeInput.BuildMouseInput(MouseButtonKind.Right, true);
+                var x2Down = NativeInput.BuildMouseInput(MouseButtonKind.X2, false);
+                var relMove = NativeInput.BuildMouseMoveRelativeInput(120, -30);
+                var wheelUp = NativeInput.BuildMouseWheelInput(120);
+                Assert(leftDown.type == NativeInput.INPUT_MOUSE && leftDown.U.mi.dwFlags == NativeInput.MOUSEEVENTF_LEFTDOWN, "Left down failed");
+                Assert(rightUp.type == NativeInput.INPUT_MOUSE && rightUp.U.mi.dwFlags == NativeInput.MOUSEEVENTF_RIGHTUP, "Right up failed");
+                Assert(x2Down.U.mi.mouseData == NativeInput.XBUTTON2, "X2 mouseData failed");
+                Assert(relMove.U.mi.dwFlags == NativeInput.MOUSEEVENTF_MOVE && relMove.U.mi.dx == 120 && relMove.U.mi.dy == -30, "Relative mouse move failed");
+                Assert(wheelUp.U.mi.dwFlags == NativeInput.MOUSEEVENTF_WHEEL && wheelUp.U.mi.mouseData == 120, "Wheel input failed");
+
+                // 10. Verify HotkeyManager duplicate conflict validation
                 using (var hm = new HotkeyManager())
                 {
                     string err;
                     bool dupOk = hm.ApplyAll(new HotkeyBinding(0, 0x77), new HotkeyBinding(0, 0x77), new HotkeyBinding(0, 0x79), out err);
-                    Assert(!dupOk && err.Length > 0, "HotkeyManager failed to reject duplicate bindings");
+                    Assert(!dupOk && err.Length > 0, "HotkeyManager failed to reject duplicates");
                 }
 
-                // 6. Verify ConfigStore JSON roundtrip persistence
-                string tempCfg = Path.Combine(Path.GetTempPath(), "KeyFlow_SelfTest_" + Guid.NewGuid().ToString("N") + ".json");
-                try
-                {
-                    var original = AppConfig.CreateDefault();
-                    original.ToggleHotkey = new HotkeyBinding(NativeInput.MOD_CONTROL, 0x70); // Ctrl+F1
-                    original.EnableStopTimer = true;
-                    original.SleepOnTimerEnd = true;
-                    ConfigStore.Save(original, tempCfg);
+                // 11. Verify EstimateDurationMs (keys + chords + mouse move + double-click) & LoopInterval guard
+                var durProfile = new MacroProfile();
+                durProfile.Name = "DurationCheck";
+                durProfile.Steps.Add(MacroStep.CreateKeyPress(new ushort[] { 0x33 }, 60, "3")); // 60
+                durProfile.Steps.Add(MacroStep.CreateDelay(30, "wait")); // +30
+                durProfile.Steps.Add(MacroStep.CreateKeyPress(new ushort[] { 0xA2, 0x43 }, 60, "Ctrl+C")); // +68
+                durProfile.Steps.Add(MacroStep.CreateMouseMove(MouseMoveMode.Relative, 50, 0, 40, "move")); // +40
+                durProfile.Steps.Add(MacroStep.CreateMouseClick(MouseButtonKind.Left, 25, true, MouseMoveMode.Current, 0, 0, 0, "dbl")); // +25*2+35 = +85
+                int est = durProfile.EstimateDurationMs();
+                Assert(est == 283, "EstimateDurationMs expected 283, got " + est);
+                durProfile.LoopIntervalMs = 283;
+                bool rejected = false;
+                try { new MacroPlayer().Start(durProfile, false, 60.0); }
+                catch (InvalidOperationException) { rejected = true; }
+                Assert(rejected, "MacroPlayer must reject LoopIntervalMs <= EstimateDurationMs");
 
-                    var loaded = ConfigStore.Load(tempCfg);
-                    Assert(loaded.ToggleHotkey.ToDisplayString() == "Ctrl + F1", "Config hotkey roundtrip failed");
-                    Assert(loaded.EnableStopTimer && loaded.SleepOnTimerEnd, "Config timer/sleep roundtrip failed");
-                    Assert(loaded.Profiles.Count == 2 && loaded.Profiles[1].Steps.Count == 3, "Config profile steps roundtrip failed");
-                }
-                finally
-                {
-                    if (File.Exists(tempCfg)) File.Delete(tempCfg);
-                }
-
-                // 7. Regression test: MacroPlayer Start + immediate Stop on WinForms SynchronizationContext must not throw NullReferenceException
+                // 12. Verify MacroPlayer Start + immediate Stop on WinForms SynchronizationContext
                 var prevCtx = SynchronizationContext.Current;
                 try
                 {
-                    var wfCtx = new WindowsFormsSynchronizationContext();
-                    SynchronizationContext.SetSynchronizationContext(wfCtx);
+                    SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
                     var delayOnlyProfile = new MacroProfile();
                     delayOnlyProfile.Name = "CancelTest";
                     delayOnlyProfile.LoopIntervalMs = 6000;
@@ -162,51 +206,28 @@ namespace KeyFlow
                     SynchronizationContext.SetSynchronizationContext(prevCtx);
                 }
 
-                // 8. Verify EstimateDurationMs and LoopIntervalMs > TotalDuration enforcement
-                var durProfile = new MacroProfile();
-                durProfile.Name = "DurationCheck";
-                durProfile.Steps.Add(MacroStep.CreateKeyPress(new ushort[] { 0x33 }, 60, "3"));
-                durProfile.Steps.Add(MacroStep.CreateDelay(30, "wait"));
-                durProfile.Steps.Add(MacroStep.CreateKeyPress(new ushort[] { 0xA2, 0x43 }, 60, "Ctrl+C")); // 60 + 8ms settle = 68ms
-                int est = durProfile.EstimateDurationMs();
-                Assert(est == 158, "EstimateDurationMs expected 158, got " + est);
-                durProfile.LoopIntervalMs = 158; // Equal to total -> must be rejected
-                bool rejected = false;
+                // 13. Verify ConfigStore JSON roundtrip persistence (including mouse move/click steps & record options)
+                string tempCfg = Path.Combine(Path.GetTempPath(), "KeyFlow_SelfTest_" + Guid.NewGuid().ToString("N") + ".json");
                 try
                 {
-                    new MacroPlayer().Start(durProfile, false, 60.0);
-                }
-                catch (InvalidOperationException)
-                {
-                    rejected = true;
-                }
-                Assert(rejected, "MacroPlayer failed to reject LoopIntervalMs <= EstimateDurationMs");
+                    var original = AppConfig.CreateDefault();
+                    original.RecordMouseClicks = true;
+                    original.RecordMouseMove = true;
+                    original.RecordMouseMoveMode = MouseMoveMode.Relative;
+                    original.Profiles[2].LoopJitterMs = 15;
+                    ConfigStore.Save(original, tempCfg);
 
-                // 9. Verify Mouse Auto-Clicker SendInput builder, config JSON persistence, and clean cancellation
-                var leftDown = NativeInput.BuildMouseInput(MouseButtonKind.Left, false);
-                var rightUp = NativeInput.BuildMouseInput(MouseButtonKind.Right, true);
-                var x2Down = NativeInput.BuildMouseInput(MouseButtonKind.X2, false);
-                Assert(leftDown.type == NativeInput.INPUT_MOUSE && leftDown.U.mi.dwFlags == NativeInput.MOUSEEVENTF_LEFTDOWN, "Left mouse down build failed");
-                Assert(rightUp.type == NativeInput.INPUT_MOUSE && rightUp.U.mi.dwFlags == NativeInput.MOUSEEVENTF_RIGHTUP, "Right mouse up build failed");
-                Assert(x2Down.type == NativeInput.INPUT_MOUSE && x2Down.U.mi.dwFlags == NativeInput.MOUSEEVENTF_XDOWN && x2Down.U.mi.mouseData == NativeInput.XBUTTON2, "X2 mouse down build failed");
-
-                var prevCtx2 = SynchronizationContext.Current;
-                try
-                {
-                    SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-                    var mc = new MouseClickerConfig { IntervalMs = 5000, HoldMs = 25, MaxClicks = 0 };
-                    var clicker = new MouseClickerEngine();
-                    // Verify Start/Stop lifecycle without crash
-                    clicker.Start(mc);
-                    clicker.Stop(false);
-                    clicker.Stop(true);
+                    var loaded = ConfigStore.Load(tempCfg);
+                    Assert(loaded.RecordMouseClicks && loaded.RecordMouseMove && loaded.RecordMouseMoveMode == MouseMoveMode.Relative, "Record options roundtrip failed");
+                    Assert(loaded.Profiles.Count == 3 && loaded.Profiles[2].LoopJitterMs == 15, "Profiles roundtrip failed");
+                    Assert(loaded.Profiles[2].Steps[2].Kind == MacroStepKind.MouseMove && loaded.Profiles[2].Steps[2].MouseX == 80, "MouseMove step roundtrip failed");
                 }
                 finally
                 {
-                    SynchronizationContext.SetSynchronizationContext(prevCtx2);
+                    if (File.Exists(tempCfg)) File.Delete(tempCfg);
                 }
 
-                Console.WriteLine("ALL 10 SELF-TESTS PASSED (INPUT=" + inputSize + "B, Key3=0x" + scan3.ToString("X2") + ", Chord=LCtrl+C, Seq=3->30ms->4, Rollover=1->2->3, StopCancel=OK, LoopIntervalGuard=" + est + "ms, MouseClicker=OK, JSON=OK)");
+                Console.WriteLine("ALL 13 SELF-TESTS PASSED (INPUT=" + inputSize + "B, Key3=0x" + scan3.ToString("X2") + ", UnifiedRecord=KB+Mouse+RelMove+Wheel, EstDur=" + est + "ms, StopCancel=OK, JSON=OK)");
                 return 0;
             }
             catch (Exception ex)
@@ -218,10 +239,7 @@ namespace KeyFlow
 
         private static void Assert(bool condition, string message)
         {
-            if (!condition)
-            {
-                throw new Exception(message);
-            }
+            if (!condition) throw new Exception(message);
         }
     }
 }

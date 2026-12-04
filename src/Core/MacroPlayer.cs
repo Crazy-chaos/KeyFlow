@@ -17,8 +17,9 @@ namespace KeyFlow.Core
 
     public sealed class MacroPlayer
     {
-        private readonly object _keyLock = new object();
+        private readonly object _inputLock = new object();
         private readonly List<ushort> _pressedKeys = new List<ushort>();
+        private readonly List<string> _pressedMouseButtons = new List<string>();
         private CancellationTokenSource _cts;
         private bool _useScanCode = true;
 
@@ -38,7 +39,7 @@ namespace KeyFlow.Core
             if (IsRunning) return;
             if (profile == null || profile.Steps == null || profile.Steps.Count == 0)
             {
-                throw new InvalidOperationException("当前流程为空，请先添加至少一个按键步骤。");
+                throw new InvalidOperationException("当前流程为空，请先添加至少一个按键或鼠标步骤。");
             }
 
             int totalStepMs = profile.EstimateDurationMs();
@@ -75,10 +76,9 @@ namespace KeyFlow.Core
                 }
                 catch (ObjectDisposedException)
                 {
-                    // Already disposed by RunLoopAsync finally
                 }
             }
-            ReleaseAllPressedKeys();
+            ReleaseAllPressedInputs();
             if (resetCount)
             {
                 CompletedLoops = 0;
@@ -91,6 +91,7 @@ namespace KeyFlow.Core
             PlayerStopReason reason = PlayerStopReason.Manual;
             string errorMsg = string.Empty;
             bool timerBoosted = false;
+            var rng = new Random();
 
             try
             {
@@ -117,7 +118,13 @@ namespace KeyFlow.Core
                     }
 
                     var loopSw = Stopwatch.StartNew();
-                    NextLoopAtUtc = DateTime.UtcNow.AddMilliseconds(Math.Max(0, profile.LoopIntervalMs));
+                    int targetPeriodMs = profile.LoopIntervalMs;
+                    if (profile.LoopJitterMs > 0)
+                    {
+                        int delta = rng.Next(-profile.LoopJitterMs, profile.LoopJitterMs + 1);
+                        targetPeriodMs = Math.Max(profile.EstimateDurationMs() + 5, targetPeriodMs + delta);
+                    }
+                    NextLoopAtUtc = DateTime.UtcNow.AddMilliseconds(Math.Max(0, targetPeriodMs));
 
                     for (int i = 0; i < profile.Steps.Count; i++)
                     {
@@ -154,7 +161,7 @@ namespace KeyFlow.Core
                     }
 
                     int elapsedMs = (int)loopSw.ElapsedMilliseconds;
-                    int remainWaitMs = profile.LoopIntervalMs - elapsedMs;
+                    int remainWaitMs = targetPeriodMs - elapsedMs;
                     if (remainWaitMs > 0)
                     {
                         NextLoopAtUtc = DateTime.UtcNow.AddMilliseconds(remainWaitMs);
@@ -178,7 +185,7 @@ namespace KeyFlow.Core
             }
             finally
             {
-                ReleaseAllPressedKeys();
+                ReleaseAllPressedInputs();
                 if (timerBoosted)
                 {
                     NativeInput.timeEndPeriod(1);
@@ -210,26 +217,56 @@ namespace KeyFlow.Core
                 return await WaitPreciseAsync(Math.Max(1, step.DelayMs), hasStopTimer, ct);
             }
 
+            if (step.Kind == MacroStepKind.MouseMove)
+            {
+                await ExecuteMouseMoveAsync(step.MoveMode, step.MouseX, step.MouseY, step.MoveDurationMs, ct);
+                return false;
+            }
+
+            if (step.Kind == MacroStepKind.MouseWheel)
+            {
+                NativeInput.SendMouseWheel(step.WheelDelta);
+                return false;
+            }
+
+            if (step.Kind == MacroStepKind.MouseDown)
+            {
+                if (step.MoveMode != MouseMoveMode.Current)
+                {
+                    await ExecuteMouseMoveAsync(step.MoveMode, step.MouseX, step.MouseY, step.MoveDurationMs, ct);
+                }
+                PressMouseTracked(string.IsNullOrEmpty(step.MouseButton) ? MouseButtonKind.Left : step.MouseButton);
+                return false;
+            }
+
+            if (step.Kind == MacroStepKind.MouseUp)
+            {
+                if (step.MoveMode != MouseMoveMode.Current)
+                {
+                    await ExecuteMouseMoveAsync(step.MoveMode, step.MouseX, step.MouseY, step.MoveDurationMs, ct);
+                }
+                ReleaseMouseTracked(string.IsNullOrEmpty(step.MouseButton) ? MouseButtonKind.Left : step.MouseButton);
+                return false;
+            }
+
             if (step.Kind == MacroStepKind.MouseClick)
             {
                 string btn = string.IsNullOrEmpty(step.MouseButton) ? MouseButtonKind.Left : step.MouseButton;
-                bool mouseDown = false;
-                try
+                if (step.MoveMode != MouseMoveMode.Current)
                 {
-                    NativeInput.SendMouseButton(btn, false);
-                    mouseDown = true;
-                    await PreciseDelayCoreAsync(Math.Max(10, step.HoldMs), ct);
+                    await ExecuteMouseMoveAsync(step.MoveMode, step.MouseX, step.MouseY, step.MoveDurationMs, ct);
                 }
-                finally
+
+                await SingleMouseClickAsync(btn, Math.Max(5, step.HoldMs), ct);
+                if (step.DoubleClick && !ct.IsCancellationRequested)
                 {
-                    if (mouseDown)
-                    {
-                        NativeInput.SendMouseButton(btn, true);
-                    }
+                    await PreciseDelayCoreAsync(35, ct);
+                    await SingleMouseClickAsync(btn, Math.Max(5, step.HoldMs), ct);
                 }
                 return false;
             }
 
+            // Keyboard steps
             var keys = KeyCatalog.SortChordKeys(step.Keys ?? new List<ushort>());
             if (keys.Count == 0) return false;
 
@@ -259,7 +296,6 @@ namespace KeyFlow.Core
                 {
                     PressKeyTracked(keys[i], useScanCode);
                     pressedThisStep.Add(keys[i]);
-                    // Tiny settle delay after modifiers so target apps register Ctrl/Shift/Alt before main key
                     if (keys.Count > 1 && KeyCatalog.IsModifier(keys[i]) && i < keys.Count - 1)
                     {
                         await PreciseDelayCoreAsync(8, ct);
@@ -271,7 +307,6 @@ namespace KeyFlow.Core
             }
             finally
             {
-                // Release in reverse order (main key first, modifiers last)
                 for (int i = pressedThisStep.Count - 1; i >= 0; i--)
                 {
                     ReleaseKeyTracked(pressedThisStep[i], useScanCode);
@@ -279,6 +314,85 @@ namespace KeyFlow.Core
             }
 
             return false;
+        }
+
+        private async Task SingleMouseClickAsync(string btn, int holdMs, CancellationToken ct)
+        {
+            bool down = false;
+            try
+            {
+                PressMouseTracked(btn);
+                down = true;
+                await PreciseDelayCoreAsync(holdMs, ct);
+            }
+            finally
+            {
+                if (down)
+                {
+                    ReleaseMouseTracked(btn);
+                }
+            }
+        }
+
+        private static async Task ExecuteMouseMoveAsync(string moveMode, int x, int y, int durationMs, CancellationToken ct)
+        {
+            if (moveMode == MouseMoveMode.Absolute)
+            {
+                if (durationMs <= 0)
+                {
+                    NativeInput.SetCursorPos(x, y);
+                    return;
+                }
+
+                NativeInput.POINT start;
+                if (!NativeInput.GetCursorPos(out start))
+                {
+                    NativeInput.SetCursorPos(x, y);
+                    return;
+                }
+
+                int steps = Math.Max(2, Math.Min(120, durationMs / 10));
+                int stepDelay = Math.Max(1, durationMs / steps);
+                for (int i = 1; i <= steps; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    double t = (double)i / steps;
+                    int curX = start.x + (int)Math.Round((x - start.x) * t);
+                    int curY = start.y + (int)Math.Round((y - start.y) * t);
+                    NativeInput.SetCursorPos(curX, curY);
+                    if (i < steps) await PreciseDelayCoreAsync(stepDelay, ct);
+                }
+                return;
+            }
+
+            // Relative movement (dx, dy) via Win32 SendInput MOUSEEVENTF_MOVE
+            if (x == 0 && y == 0) return;
+            if (durationMs <= 0)
+            {
+                NativeInput.SendMouseMoveRelative(x, y);
+                return;
+            }
+
+            int relSteps = Math.Max(2, Math.Min(120, durationMs / 10));
+            int relStepDelay = Math.Max(1, durationMs / relSteps);
+            int sentX = 0;
+            int sentY = 0;
+            for (int i = 1; i <= relSteps; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                double t = (double)i / relSteps;
+                int targetX = (int)Math.Round(x * t);
+                int targetY = (int)Math.Round(y * t);
+                int dx = targetX - sentX;
+                int dy = targetY - sentY;
+                if (dx != 0 || dy != 0)
+                {
+                    NativeInput.SendMouseMoveRelative(dx, dy);
+                    sentX += dx;
+                    sentY += dy;
+                }
+                if (i < relSteps) await PreciseDelayCoreAsync(relStepDelay, ct);
+            }
         }
 
         private async Task<bool> WaitPreciseAsync(int delayMs, bool hasStopTimer, CancellationToken ct)
@@ -330,36 +444,58 @@ namespace KeyFlow.Core
         private void PressKeyTracked(ushort vk, bool useScanCode)
         {
             NativeInput.SendKey(vk, false, useScanCode);
-            lock (_keyLock)
+            lock (_inputLock)
             {
-                if (!_pressedKeys.Contains(vk))
-                {
-                    _pressedKeys.Add(vk);
-                }
+                if (!_pressedKeys.Contains(vk)) _pressedKeys.Add(vk);
             }
         }
 
         private void ReleaseKeyTracked(ushort vk, bool useScanCode)
         {
             NativeInput.SendKey(vk, true, useScanCode);
-            lock (_keyLock)
+            lock (_inputLock)
             {
                 _pressedKeys.Remove(vk);
             }
         }
 
-        public void ReleaseAllPressedKeys()
+        private void PressMouseTracked(string button)
         {
-            ushort[] toRelease;
-            lock (_keyLock)
+            NativeInput.SendMouseButton(button, false);
+            lock (_inputLock)
             {
-                toRelease = _pressedKeys.ToArray();
+                if (!_pressedMouseButtons.Contains(button)) _pressedMouseButtons.Add(button);
+            }
+        }
+
+        private void ReleaseMouseTracked(string button)
+        {
+            NativeInput.SendMouseButton(button, true);
+            lock (_inputLock)
+            {
+                _pressedMouseButtons.Remove(button);
+            }
+        }
+
+        public void ReleaseAllPressedInputs()
+        {
+            ushort[] keysToRelease;
+            string[] mouseToRelease;
+            lock (_inputLock)
+            {
+                keysToRelease = _pressedKeys.ToArray();
                 _pressedKeys.Clear();
+                mouseToRelease = _pressedMouseButtons.ToArray();
+                _pressedMouseButtons.Clear();
             }
 
-            for (int i = toRelease.Length - 1; i >= 0; i--)
+            for (int i = keysToRelease.Length - 1; i >= 0; i--)
             {
-                NativeInput.SendKey(toRelease[i], true, _useScanCode);
+                NativeInput.SendKey(keysToRelease[i], true, _useScanCode);
+            }
+            for (int i = mouseToRelease.Length - 1; i >= 0; i--)
+            {
+                NativeInput.SendMouseButton(mouseToRelease[i], true);
             }
         }
 

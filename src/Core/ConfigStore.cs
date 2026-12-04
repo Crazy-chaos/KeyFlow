@@ -108,13 +108,15 @@ namespace KeyFlow.Core
                 cfg.Profiles = def.Profiles;
                 cfg.ActiveProfileName = def.ActiveProfileName;
             }
-            if (cfg.MouseClicker == null)
+            if (!cfg.RecordKeyboard && !cfg.RecordMouseClicks && !cfg.RecordMouseMove)
             {
-                cfg.MouseClicker = new MouseClickerConfig();
+                cfg.RecordKeyboard = true;
             }
-            if (cfg.MouseClicker.IntervalMs < 5) cfg.MouseClicker.IntervalMs = 100;
-            if (cfg.MouseClicker.HoldMs < 5) cfg.MouseClicker.HoldMs = 25;
-            if (cfg.MouseClicker.StopTimerMinutes < 0.5) cfg.MouseClicker.StopTimerMinutes = 30.0;
+            if (cfg.RecordMouseMoveMode != MouseMoveMode.Absolute && cfg.RecordMouseMoveMode != MouseMoveMode.Relative)
+            {
+                cfg.RecordMouseMoveMode = MouseMoveMode.Relative;
+            }
+            if (cfg.RecordMoveMinPixels < 3) cfg.RecordMoveMinPixels = 15;
         }
 
         public static string PrettyPrintJson(string json)
