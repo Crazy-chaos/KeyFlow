@@ -11,8 +11,8 @@ using KeyFlow.UI;
 
 [assembly: AssemblyTitle("KeyFlow")]
 [assembly: AssemblyDescription("Open-source Windows unified visual keyboard macro, mouse auto-clicker & workflow automation tool")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 namespace KeyFlow
 {

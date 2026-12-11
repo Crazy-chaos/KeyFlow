@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
@@ -10,6 +11,8 @@ namespace KeyFlow.UI
 {
     public sealed class MainForm : Form
     {
+        private const string GitHubRepoUrl = "https://github.com/Crazy-chaos/KeyFlow";
+
         private readonly AppConfig _config;
         private MacroProfile _activeProfile;
         private readonly HotkeyManager _hotkeys = new HotkeyManager();
@@ -90,7 +93,7 @@ namespace KeyFlow.UI
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             Font = new Font("Microsoft YaHei UI", 9.0f);
-            ClientSize = new Size(1060, 816);
+            ClientSize = new Size(1060, 842);
             BackColor = Color.FromArgb(248, 250, 252);
             try
             {
@@ -214,13 +217,17 @@ namespace KeyFlow.UI
             _recordHotkeyBox = new HotkeyCaptureBox { Location = new Point(660, 41), Width = 120 };
             topPanel.Controls.Add(_recordHotkeyBox);
 
-            var applyHotkeyBtn = MakeAccentBtn("应用热键", 792, 40, 82, 26, Color.FromArgb(37, 99, 235));
+            var applyHotkeyBtn = MakeAccentBtn("应用热键", 786, 40, 78, 26, Color.FromArgb(37, 99, 235));
             applyHotkeyBtn.Click += delegate { ApplyHotkeysFromUI(true); };
             topPanel.Controls.Add(applyHotkeyBtn);
 
-            var resetHotkeyBtn = MakeSmallBtn("恢复默认", 880, 40, 74);
+            var resetHotkeyBtn = MakeSmallBtn("恢复默认", 868, 40, 72);
             resetHotkeyBtn.Click += delegate { ResetDefaultHotkeys(); };
             topPanel.Controls.Add(resetHotkeyBtn);
+
+            var githubBtn = MakeAccentBtn("GitHub ↗", 944, 40, 82, 26, Color.FromArgb(30, 41, 59));
+            githubBtn.Click += delegate { OpenGitHubRepo(); };
+            topPanel.Controls.Add(githubBtn);
 
             Controls.Add(topPanel);
 
@@ -732,6 +739,64 @@ namespace KeyFlow.UI
             runGroup.Controls.Add(_stopTimerLabel);
 
             Controls.Add(runGroup);
+
+            // ========== 5. Bottom Footer: Open-source GitHub Repo Link ==========
+            var footerPanel = new Panel
+            {
+                Location = new Point(12, 812),
+                Size = new Size(1036, 24),
+                BackColor = Color.Transparent
+            };
+
+            var footerPrefix = new Label
+            {
+                Text = "KeyFlow v1.1.1 (MIT 开源)  |  GitHub 仓库：",
+                Location = new Point(2, 3),
+                AutoSize = true,
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                ForeColor = Color.FromArgb(100, 116, 139)
+            };
+            footerPanel.Controls.Add(footerPrefix);
+
+            var repoLink = new LinkLabel
+            {
+                Text = GitHubRepoUrl,
+                Location = new Point(256, 3),
+                AutoSize = true,
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                LinkColor = Color.FromArgb(37, 99, 235),
+                ActiveLinkColor = Color.FromArgb(29, 78, 216),
+                VisitedLinkColor = Color.FromArgb(37, 99, 235),
+                LinkBehavior = LinkBehavior.HoverUnderline
+            };
+            repoLink.LinkClicked += delegate { OpenGitHubRepo(); };
+            footerPanel.Controls.Add(repoLink);
+
+            var footerRight = new Label
+            {
+                Text = "欢迎 Star / Issue 反馈",
+                Location = new Point(896, 3),
+                Size = new Size(138, 18),
+                TextAlign = ContentAlignment.MiddleRight,
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                ForeColor = Color.FromArgb(148, 163, 184)
+            };
+            footerPanel.Controls.Add(footerRight);
+
+            Controls.Add(footerPanel);
+        }
+
+        private void OpenGitHubRepo()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(GitHubRepoUrl) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("无法打开浏览器，请手动访问：\n" + GitHubRepoUrl + "\n\n" + ex.Message,
+                    "GitHub 仓库", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         }
 
         private void WireEngineEvents()
